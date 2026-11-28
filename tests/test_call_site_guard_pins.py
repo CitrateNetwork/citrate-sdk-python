@@ -75,7 +75,9 @@ def test_exchange_code_with_the_matching_nonce_still_succeeds() -> None:
 # ── deploy_model: an IPFS upload failure aborts the deploy, no tx is sent ─────
 
 def _deploy_client(sent: list[str]) -> CitrateClient:
-    client = CitrateClient("http://localhost:8545", private_key=OWNER)
+    # This fake RPC serves no block 0; the genesis guard is pinned in
+    # test_r1006_network_guard.py, so it is off here.
+    client = CitrateClient("http://localhost:8545", private_key=OWNER, expected_genesis_hash=None)
 
     def rpc(method: str, params: Any = None) -> Any:
         if method == "eth_sendRawTransaction":
