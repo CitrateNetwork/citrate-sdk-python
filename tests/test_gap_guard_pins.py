@@ -109,7 +109,14 @@ def _classroom() -> ClassroomManager:
             return "0xhash"
         raise AssertionError(method)
 
-    return ClassroomManager(rpc, default_account="0x" + "01" * 20, classroom_address="0x" + "02" * 20)
+    # This fake RPC serves no block 0; the genesis guard has its own pins in
+    # test_r1006_network_guard.py, so it is off here.
+    return ClassroomManager(
+        rpc,
+        default_account="0x" + "01" * 20,
+        classroom_address="0x" + "02" * 20,
+        expected_genesis_hash=None,
+    )
 
 
 def test_default_invite_secret_does_not_depend_on_the_clock(monkeypatch: pytest.MonkeyPatch) -> None:
