@@ -3,6 +3,111 @@
 All notable changes to `citrate-labs-sdk` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.9.0] - 2026-11-12: the r1007 network
+
+Breaking (0.x minor): the vendored address book and the genesis check move from r1006 to r1007
+(live 2026-11-12T14:00Z). A client or manager of this version refuses an r1006 node.
+
+### Changed
+
+- `citrate_sdk/_generated/federation_contract.json` is the r1007 federation contract
+  (citrate-federation#579, built from citrate-chain's root book). The expected genesis is r1007's
+  block 0, `0xcf68634502b4fca1e977ac8dd35aa006bb40c04208d5cd55f1c2b508bba96631`.
+  `CitrateClient`, the write-path managers (`pinned_send`) and
+  `verify_wallet_address_on_chain` raise `WrongNetworkError` (`WRONG_NETWORK`) on an r1006 node,
+  as they did on r1005. To keep talking to another network, pass `expected_genesis_hash=`.
+- The block-0 contract and account-abstraction addresses are unchanged (CREATE2). The 28
+  contracts deployed after block 0 (TenantHierarchy, the Quorum registries, the DefensePrime
+  registries and others) moved to the r1007 post-genesis deployer's addresses. The root book folds
+  them into `contracts()` under their own keys, for example `TenantHierarchy`.
+
+## [0.8.0] - 2026-11-08 — contract verification on CitrateScan
+
+Minor release: new API only, nothing removed or changed in an incompatible way. Publish once the
+CitrateScan verify API (v2) serves `verifysourcecode` / `checkverifystatus` at
+`DEFAULT_EXPLORER_URL`.
+
+### Added
+
+- `citrate_sdk.verify`: `verify_contract` and `deploy_and_verify` verify Solidity source on
+  CitrateScan through its Etherscan-compatible API (`verifysourcecode`, `checkverifystatus`) from
+  forge or hardhat build-info, a hardhat artifact, or a standard JSON input, with polling and typed
+  errors (`VerificationError` and subclasses). Also `load_build_info`, `parse_build_info`,
+  `prepare_standard_json`, `check_verify_status`, `wait_for_verification`.
+- `CitrateClient.deploy_contract(data, value=0, gas_limit=None, receipt_timeout=120)`: sign and
+  send a contract-creation transaction (same genesis and chain-id checks) and wait for the receipt
+  (`DEPLOY_FAILED` on a status-0 receipt).
+- Verification details: `chain_id` is optional (sent as `chainid` on the submission and every
+  status call only when given, as `citrate contract verify --chain-id`); transient explorer errors
+  (transport, timeout, HTTP 5xx and 429) are retried while waiting, with a backoff capped by
+  `transient_backoff_max`, and flagged by `ExplorerResponseError.transient`; not-indexed
+  resubmissions wait at least `rate_limit_backoff`; transport-error messages never include the API
+  key or the request's query string.
+
+### Fixed (review follow-up on #21)
+
+- `wait_for_verification`: the transient backoff exponent is clamped (`transient_backoff`) and
+  `poll_interval` is at least `MIN_POLL_INTERVAL` (5 ms), so `poll_interval=0` no longer retries in
+  a tight loop and `poll_interval=0.0` with `transient_backoff_max=0.0` can no longer raise
+  `OverflowError` after 1024 consecutive transient errors.
+
+## [0.7.0] - 2026-10-27 — r1006 address book and a genesis guard
+
+Held for the r1006 public cutover: publish only after rpc.citrate.ai serves r1006.
+
+### Changed
+
+- Address book follows the r1006 network of 40204 (genesis block
+  `0xa3651a272fe411948cbb4cf7cca4cee44be4248d32ab4376cea7636821c6cdd4`). The book is citrate-chain
+  `contracts/addresses/r1006/40204.json` (final since a857443e; every contract is in block 0).
+  `citrate_sdk/_generated/federation_contract.json` re-synced verbatim via
+  `scripts/sync_contract.py` from the citrate-federation gen-contract output (branch
+  `beta/fxsdk-r1006-contract`); no hand edits. AA stack: `CitrateWalletFactory 0x6ee3b590…`,
+  `CitratePaymaster 0x5a1e2d73…`. Membership: `CitrateMemberSBT 0x88316513…`,
+  `MembershipStakeVault 0xd6632ea2…`. Contracts not in r1006 block 0 (`LiquidStakingPool`,
+  `CitAgentTimelock`, the DPF and tenant/governance-kit registries) are no longer in
+  `contract.contracts()`.
+- `StakingManager` without `staking_address` now says that `LiquidStakingPool` is not in the
+  r1006 address book.
+
+### Added
+
+- Network guard. r1005 and r1006 share chain id 40204, so the SPY-B-005 / PBA-L6b-042 chain-id
+  pins cannot tell them apart. `CitrateClient` reads block 0 before it signs a transaction, the
+  Learning/Staking/Classroom/Compute/Treasury/Farming managers before their first write
+  (`pinned_send`), and `verify_wallet_address_on_chain` before it trusts the book's factory; each
+  raises `WrongNetworkError` (`error_code="WRONG_NETWORK"`) unless the hash is the vendored
+  genesis. `client.verify_network()` runs the check up front. `expected_genesis_hash=` overrides
+  the hash; `None` skips the check (a local devnet). With a non-vendored `chain_id=` the check is
+  off unless a hash is given. Manager reads (`eth_call` views) are not gated: the managers take
+  their contract addresses from the caller, not from the vendored book.
+- `contract.genesis_hash()`.
+- `scripts/sync_contract.py` and `scripts/check-contract-drift.sh` honour
+  `CITRATE_FEDERATION_DIR`, and the sync refuses an artifact without a 32-byte `genesisHash`.
+
+### Tests
+
+- `tests/test_r1006_network_guard.py` (24 tests): the r1006 book, no r1005 address, the
+  LiquidStakingPool message, and the guard on every path: wrong genesis, missing or unreadable
+  block 0 (client and managers, fails closed), a failed check not cached (client and managers:
+  a second write after a failure refuses too; fail then succeed reads block 0 twice and a
+  success is then cached), opt-out, override.
+- `scripts/check_keyshare_wheel.py` (built wheel) answers block 0 with the wheel's vendored
+  `genesis_hash()`, so the key-share checks run with the guard on, and it also requires the
+  wheel's client to refuse another genesis before sending.
+- Wallet-prediction vector `predictAddress(0x4242…)` = `0xEFf9CC17…` for the r1006 factory,
+  computed offline; the same formula reproduces r1005's live `0x6Ef76179…`, which stays pinned as
+  a formula check. Re-read it from the live factory after the cutover.
+- RPC fakes that stand in for a 40204 node answer block 0 with the vendored genesis
+  (`tests/_chain_rpc.py` `node_answer`, and the per-file fakes).
+
+### Docs
+
+- README: the r1006 book, the network guard, the devnet opt-out, and "Tokenomics are not yet
+  determined; see docs.citrate.ai."
+
 ## [0.6.4] - 2026-10-06 — Post-reroll address book (r1005)
 
 ### Fixed
