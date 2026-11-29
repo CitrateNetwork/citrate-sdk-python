@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 
 from citrate_sdk import AccessType, CitrateClient, ModelConfig, ModelType
-from citrate_sdk.crypto import KeyManager
 
 
 def main() -> None:
@@ -24,13 +23,12 @@ def main() -> None:
     RPC_URL = os.getenv("CITRATE_RPC_URL", "http://localhost:8545")
     PRIVATE_KEY = os.getenv("CITRATE_PRIVATE_KEY")
 
+    # The signing key comes from the environment only. The example never
+    # generates, prints or logs a private key: anything written to stdout ends
+    # up in terminal scrollback, CI logs and pasted bug reports.
     if not PRIVATE_KEY:
-        print("Generating new private key...")
-        key_manager = KeyManager()
-        PRIVATE_KEY = key_manager.get_private_key()
-        print(f"Address: {key_manager.get_address()}")
-        print(f"Private Key: {PRIVATE_KEY}")
-        print("Save this private key to use again!")
+        print("Please set CITRATE_PRIVATE_KEY environment variable")
+        return
 
     # Connect to Citrate
     print(f"Connecting to Citrate at {RPC_URL}...")
