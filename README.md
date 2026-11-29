@@ -120,7 +120,9 @@ Point the SDK at a local Citrate stack on one machine instead of the public test
    ```python
    gw = GatewayClient(api_key="cgk_...", base_url="http://localhost:8080")
    ```
-4. **End-to-end check** — run the basic example against your local node:
+4. **End-to-end check** — run the basic example against your local node. It signs with
+   the key in `CITRATE_PRIVATE_KEY` (a funded devnet account) and exits without one; it
+   never generates or prints a private key:
    ```bash
    CITRATE_RPC_URL=http://localhost:8545 python examples/basic_usage.py
    ```
