@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 import inspect
+import logging
 import os
 import pathlib
 import re
@@ -177,6 +178,62 @@ def test_examples_never_extract_a_private_key(path: pathlib.Path) -> None:
         )
 
 
+def _env_key_names(tree: ast.AST) -> set[str]:
+    """Names bound from an environment variable whose name contains PRIVATE_KEY."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+            call = node.value
+            src = ast.unparse(call.func)
+            if src in ("os.getenv", "os.environ.get") and call.args:
+                arg = call.args[0]
+                if isinstance(arg, ast.Constant) and "PRIVATE_KEY" in str(arg.value):
+                    names |= {t.id for t in node.targets if isinstance(t, ast.Name)}
+    return names
+
+
+def _env_key_misuses(tree: ast.AST, label: str) -> list[str]:
+    """Every read of an env private-key name must be either a truth test
+    (`if not KEY`, `if not (A and B)`) or the private_key= of CitrateClient."""
+    names = _env_key_names(tree)
+    allowed: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If | ast.While):
+            test = node.test
+            if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+                test = test.operand
+            parts = test.values if isinstance(test, ast.BoolOp) else [test]
+            allowed |= {id(x) for x in parts if isinstance(x, ast.Name)}
+        if isinstance(node, ast.Call) and _attr_name(node) == "CitrateClient":
+            allowed |= {id(k.value) for k in node.keywords
+                        if k.arg == "private_key" and isinstance(k.value, ast.Name)}
+    return [
+        f"{label}:{n.lineno} uses {n.id} outside the client constructor"
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in names and id(n) not in allowed
+    ]
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.name)
+def test_examples_use_the_env_key_only_to_build_a_client(path: pathlib.Path) -> None:
+    assert _env_key_misuses(_parse(path), path.name) == []
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "K = os.getenv('CITRATE_PRIVATE_KEY')\nc = CitrateClient(private_key=K)\nprint(K)",
+        "K = os.environ.get('CITRATE_PRIVATE_KEY')\nlogging.info('key %s', K)",
+        "K = os.getenv('CITRATE_PRIVATE_KEY')\nc = CitrateClient(private_key=K)\nprint(f'{K[:10]}')",
+        "K = os.getenv('CITRATE_BUYER_PRIVATE_KEY')\nsave(K)",
+    ],
+)
+def test_env_key_check_refuses_other_uses(src: str) -> None:
+    tree = ast.parse(src)
+    assert _env_key_names(tree), "fixture binds no env key"
+    assert _env_key_misuses(tree, "fixture"), f"check accepted {src!r}"
+
+
 class _StopExample(BaseException):
     """Raised by the stand-in client so an example stops before any network I/O."""
 
@@ -207,11 +264,18 @@ def _run_example(path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> list[di
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.name)
 def test_examples_never_print_a_private_key(
-    path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Run each example's main() with the network replaced. Without a key in the
-    environment it must stop before building a signing client, and no run may
-    write a 32-byte hex secret (generated or supplied) to stdout or stderr."""
+    """Run each example's main() up to the point it builds a client (the stand-in
+    client stops it there; later uses of the key are pinned statically by
+    test_examples_use_the_env_key_only_to_build_a_client). Without a key in the
+    environment it must stop before building a signing client, and up to that
+    point no 32-byte hex secret, generated or supplied, may reach stdout, stderr
+    (file-descriptor level) or a log record."""
+    caplog.set_level(logging.DEBUG)
     generated: list[str] = []
     real_get = KeyManager.get_private_key
 
@@ -226,8 +290,8 @@ def test_examples_never_print_a_private_key(
         monkeypatch.delenv(var, raising=False)
 
     built = _run_example(path, monkeypatch)
-    out = capsys.readouterr()
-    text = out.out + out.err
+    out = capfd.readouterr()
+    text = out.out + out.err + caplog.text
     assert not [b for b in built if b.get("private_key")], (
         f"{path.name} built a signing client with no key in the environment"
     )
@@ -237,9 +301,10 @@ def test_examples_never_print_a_private_key(
 
     for var in ("CITRATE_PRIVATE_KEY", "CITRATE_BUYER_PRIVATE_KEY"):
         monkeypatch.setenv(var, _ENV_KEY)
+    caplog.clear()
     _run_example(path, monkeypatch)
-    out = capsys.readouterr()
-    assert _ENV_KEY.removeprefix("0x") not in (out.out + out.err).lower(), (
+    out = capfd.readouterr()
+    assert _ENV_KEY.removeprefix("0x") not in (out.out + out.err + caplog.text).lower(), (
         f"{path.name} printed the environment private key"
     )
 
@@ -415,7 +480,11 @@ def test_publish_test_job_runs_the_suite_blocking(publish: dict[str, Any]) -> No
     pytest_steps = [s for s in _steps(jobs["test"]) if re.search(r"\bpytest\b", str(s.get("run", "")))]
     assert pytest_steps, "test job must run pytest"
     for step in pytest_steps:
-        assert re.search(r"^uv run --frozen pytest\b", str(step["run"]).strip()), step["run"]
+        # The whole suite: only output-verbosity flags, no selection (`-k`, a path,
+        # `--co`) that would let the gate pass without running every test.
+        cmd = str(step["run"]).strip().split()
+        assert cmd[:4] == ["uv", "run", "--frozen", "pytest"], step["run"]
+        assert set(cmd[4:]) <= {"-q", "-v", "-ra"}, f"pytest step narrows the run: {step['run']}"
         assert "if" not in step, f"pytest step is conditional: if: {step['if']}"
     for name, job in jobs.items():
         assert "continue-on-error" not in job, f"job {name} sets continue-on-error"
