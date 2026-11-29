@@ -90,6 +90,10 @@ dev = [
     # PYSEC-2026-3447, which fails the blocking pip-audit step. Pull the fixed release
     # into the dev env explicitly rather than ignoring the advisory.
     "setuptools>=83",
+    # tests/test_release_artifact_pins.py parses the workflows as YAML so a
+    # comment or a reformatted `uses:` cannot satisfy a release-gate check.
+    "pyyaml>=6.0",
+    "types-pyyaml>=6.0",
 ]
 docs = [
     "sphinx>=8.1.3",

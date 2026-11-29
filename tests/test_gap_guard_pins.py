@@ -178,15 +178,17 @@ class _Resp:
         pass
 
 
-def _recording_client(calls: list[tuple[str, dict[str, Any]]], data: bytes = b"x") -> IPFSClient:
+def _recording_client(
+    calls: list[tuple[str, dict[str, Any]]], data: bytes = b"x", cid: str = "QmTest"
+) -> IPFSClient:
     c = IPFSClient("http://localhost:5001", timeout=7.5)
 
     def post(url: str, **kw: Any) -> _Resp:
         calls.append((url.rsplit("/api/v0/", 1)[-1], kw))
         if url.endswith("/add"):
-            return _Resp({"Hash": "QmTest", "Size": "1"})
+            return _Resp({"Hash": cid, "Size": "1"})
         if url.endswith("/files/stat") or url.endswith("/object/stat"):
-            return _Resp({"Hash": "QmTest", "Size": 1, "CumulativeSize": 1, "Type": "file"})
+            return _Resp({"Hash": cid, "Size": 1, "CumulativeSize": 1, "Type": "file"})
         if url.endswith("/cat"):
             return _Resp(chunks=[data])
         return _Resp({})
@@ -197,10 +199,10 @@ def _recording_client(calls: list[tuple[str, dict[str, Any]]], data: bytes = b"x
 
 def test_upload_and_its_verification_carry_the_timeout() -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
-    c = _recording_client(calls)
-    c.upload_bytes(b"model")
-    assert calls, "upload made no request"
-    assert calls[0][0] == "add"
+    c = _recording_client(calls, cid="QmReturnedByAdd")
+    assert c.upload_bytes(b"model") == "QmReturnedByAdd"
+    assert [e for e, _ in calls] == ["add", "object/stat"], "upload must add, then verify with object/stat"
+    assert calls[1][1].get("params", {}).get("arg") == "QmReturnedByAdd", "stat must verify the CID add returned"
     for endpoint, kw in calls:
         assert kw.get("timeout") == 7.5, f"{endpoint} request sent without the client timeout"
 
