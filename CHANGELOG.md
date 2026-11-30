@@ -5,6 +5,16 @@ All notable changes to `citrate-labs-sdk` are documented here. This project adhe
 
 ## [Unreleased]
 
+### Changed
+
+- `TreasuryManager.get_credit_price_usd` fails closed on a stale or unset oracle price (X21, oracle
+  v2 ADR fed#745 consumer C9). `BulkComputeGateway.currentCreditPriceUsd()` has no staleness
+  check, so the manager first reads the gateway's `oracle()`, its `lastComputeUpdateBlock()` and
+  that block's timestamp, and raises the new `PriceUnavailableError` (no price read) when the
+  compute price was never set by a committee round, is more than `oracle_staleness_seconds` old
+  (new keyword, default `DEFAULT_ORACLE_STALENESS_SECONDS` = 900; a time bound, not a block
+  count), or its freshness cannot be read. A 0 or negative bound is refused at construction.
+
 ## [0.9.0] - 2026-11-12: the r1007 network
 
 Breaking (0.x minor): the vendored address book and the genesis check move from r1006 to r1007

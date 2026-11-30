@@ -8,6 +8,7 @@ Verifies that each method:
   - Raises ConfigurationError when contract addresses are missing
 """
 
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -269,10 +270,21 @@ class TestTreasuryManager:
     def test_get_credit_price_usd_decode(self):
         """get_credit_price_usd properly decodes uint256 result."""
         # 13 cents = 130_000 in 6 decimals
-        rpc = MagicMock(return_value=_encode_uint256(130_000))
+        # X21: every eth_call answers the same word, so the oracle's compute
+        # track was last updated at block 130_000; that block is mined now.
+        now = int(time.time())
+
+        def rpc_answer(method, params):
+            if method == "eth_getBlockByNumber":
+                return {"number": params[0], "timestamp": hex(now)}
+            return _encode_uint256(130_000)
+
+        rpc = MagicMock(side_effect=rpc_answer)
         mgr = self._make_manager(rpc)
         price = mgr.get_credit_price_usd()
         assert price == 130_000
+        # The price read comes last, after the freshness reads.
+        assert rpc.call_args_list[-1].args[1][0]["data"][2:10] == keccak256(b"currentCreditPriceUsd()")[:4].hex()
 
 
 # ---------------------------------------------------------------------------

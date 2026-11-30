@@ -19,6 +19,7 @@ Data sources:
 
 from __future__ import annotations
 
+import time
 from typing import Any, cast
 
 from ._chain_guard import (
@@ -28,7 +29,7 @@ from ._chain_guard import (
     resolve_expected_genesis,
 )
 from .abi import AbiInterface
-from .errors import ConfigurationError
+from .errors import ConfigurationError, PriceUnavailableError
 
 # ============================================================================
 # Contract ABIs (minimal -- only the methods we call)
@@ -56,7 +57,17 @@ BULK_COMPUTE_GATEWAY_ABI = [
     "function totalCreditsSpent() view returns (uint256)",
     "function purchaseCount() view returns (uint256)",
     "function currentCreditPriceUsd() view returns (uint256 priceUsd6)",
+    "function oracle() view returns (address)",
 ]
+
+# X21: the v1 ComputePricingOracle views the credit price freshness check reads.
+COMPUTE_PRICING_ORACLE_ABI = [
+    "function lastComputeUpdateBlock() view returns (uint256)",
+]
+
+# X21 / oracle v2 ADR (fed#745) section 5: the staleness bound every oracle
+# consumer uses, in seconds (owner, 2026-11-30). A time bound, not a block count.
+DEFAULT_ORACLE_STALENESS_SECONDS = 900
 
 
 # ============================================================================
@@ -81,7 +92,18 @@ class TreasuryManager:
         *,
         chain_id: int | None = None,
         expected_genesis_hash: Any = UNSET,
+        oracle_staleness_seconds: int = DEFAULT_ORACLE_STALENESS_SECONDS,
     ) -> None:
+        if (
+            isinstance(oracle_staleness_seconds, bool)
+            or not isinstance(oracle_staleness_seconds, int)
+            or oracle_staleness_seconds <= 0
+        ):
+            raise ConfigurationError(
+                "oracle_staleness_seconds must be a positive integer number of seconds, "
+                f"got {oracle_staleness_seconds!r}"
+            )
+        self._oracle_staleness_seconds = oracle_staleness_seconds
         self._rpc_call = rpc_call
         # PBA-L6b-042: writes assert eth_chainId against this before sending.
         self._expected_chain_id = expected_chain_id(chain_id)
@@ -98,6 +120,7 @@ class TreasuryManager:
 
         self._treasury_iface = AbiInterface(STABLECOIN_TREASURY_ABI)
         self._gateway_iface = AbiInterface(BULK_COMPUTE_GATEWAY_ABI)
+        self._oracle_iface = AbiInterface(COMPUTE_PRICING_ORACLE_ABI)
 
     # --- Internal helpers ---
 
@@ -118,6 +141,46 @@ class TreasuryManager:
     def _eth_call(self, to: str, data: str) -> str:
         result = self._rpc_call("eth_call", [{"to": to, "data": data}, "latest"])
         return cast(str, result)
+
+    def _require_fresh_compute_price(self, gateway: str) -> None:
+        """X21: refuse unless the compute price the gateway reads is fresh.
+
+        Data source: ``BulkComputeGateway.oracle()``, then
+        ``ComputePricingOracle.lastComputeUpdateBlock()`` via eth_call, then that
+        block's timestamp via ``eth_getBlockByNumber``. The compute track only
+        (``currentCreditPriceUsd`` reads ``computePriceUsdCents``), never the
+        shared ``lastUpdateBlock``, and in seconds on this machine's clock, never
+        v1's block-counted ``isPriceStale()``.
+        """
+
+        def unavailable(why: str) -> PriceUnavailableError:
+            return PriceUnavailableError(f"oracle price unavailable: {why}")
+
+        try:
+            data = self._gateway_iface.encode_function_data("oracle")
+            (oracle,) = self._gateway_iface.decode_function_result(
+                "oracle", self._eth_call(gateway, data)
+            )
+            data = self._oracle_iface.encode_function_data("lastComputeUpdateBlock")
+            (block,) = self._oracle_iface.decode_function_result(
+                "lastComputeUpdateBlock", self._eth_call(str(oracle), data)
+            )
+        except Exception as exc:  # any read failure fails closed
+            raise unavailable(f"cannot read the oracle update block ({exc})") from exc
+        if int(block) == 0:
+            raise unavailable("the compute price was never set by a committee round")
+        try:
+            header = self._rpc_call("eth_getBlockByNumber", [hex(int(block)), False])
+            updated_at = int(header["timestamp"], 16)
+        except Exception as exc:
+            raise unavailable(f"cannot read the timestamp of block {int(block)} ({exc})") from exc
+        now = int(time.time())
+        bound = self._oracle_staleness_seconds
+        if updated_at > now + bound:
+            raise unavailable(f"update time {updated_at} is more than {bound}s ahead of this clock")
+        age = max(0, now - updated_at)
+        if age > bound:
+            raise unavailable(f"last update {age}s ago exceeds the {bound}s bound")
 
     def _send_transaction(self, to: str, data: str, value: str = "0x0") -> str:
         if not self._default_account:
@@ -321,10 +384,20 @@ class TreasuryManager:
 
         Data source: BulkComputeGateway.currentCreditPriceUsd() via eth_call.
 
+        X21: that view does not check staleness, so this method first checks the
+        compute track of the gateway's oracle (see ``_require_fresh_compute_price``)
+        and returns no price when it is stale or unset.
+
         Returns:
             Price in 6-decimal USD (e.g., 130_000 = $0.13).
+
+        Raises:
+            PriceUnavailableError: the oracle's compute price was never set, was
+                last updated more than ``oracle_staleness_seconds`` ago, or its
+                freshness cannot be read.
         """
         addr = self._require_gateway_address()
+        self._require_fresh_compute_price(addr)
         data = self._gateway_iface.encode_function_data("currentCreditPriceUsd")
         result = self._eth_call(addr, data)
         (price,) = self._gateway_iface.decode_function_result("currentCreditPriceUsd", result)

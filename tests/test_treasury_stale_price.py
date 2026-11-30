@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 from citrate_sdk.abi import keccak256
-from citrate_sdk.errors import CitrateError
+from citrate_sdk.errors import CitrateError, PriceUnavailableError
 from citrate_sdk.treasury import TreasuryManager
 
 GATEWAY = "0x" + "bb" * 20
@@ -80,6 +80,12 @@ def _refused(chain: FakeChain, **kw: Any) -> None:
     with pytest.raises(CitrateError, match="price unavailable"):
         _mgr(chain, **kw).get_credit_price_usd()
     assert chain.price_reads == 0, "the price must not be read"
+
+
+def test_refusal_is_a_price_unavailable_error() -> None:
+    chain = FakeChain(age=2_000)
+    with pytest.raises(PriceUnavailableError):
+        _mgr(chain).get_credit_price_usd()
 
 
 def test_fresh_price_is_returned() -> None:
