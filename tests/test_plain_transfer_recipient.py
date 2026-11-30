@@ -159,4 +159,6 @@ def test_the_wallet_proxy_definition_is_the_factory_one():
         "cc3735a920a3ca505d382bbc545af43d6000803e6038573d6000fd5b3d6000f3"
     )
     assert CITRATE_WALLET_PROXY_CODEHASH == "0x" + keccak(bytes.fromhex(CITRATE_WALLET_PROXY_RUNTIME[2:])).hex()
+    # Solady LibClone.ERC1967_CODE_HASH at citrate-chain's pinned lib/kernel/lib/solady.
+    assert CITRATE_WALLET_PROXY_CODEHASH == "0xaaa52c8cc8a0e3fd27ce756cc6b4e70c51423e9b597b11f32d3e49f8b1fc890d"
     assert ERC1967_IMPLEMENTATION_SLOT == "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc"
