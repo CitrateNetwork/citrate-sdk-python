@@ -1,3 +1,5 @@
+# Archive notice: superseded tokenomics experiment; not the planned tokenomics.
+# Final versions will be published before mainnet. Kept as-is; behaviour unchanged.
 """
 Canonical economic parameters for the Citrate (SALT) tokenomics model.
 
