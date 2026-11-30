@@ -42,7 +42,7 @@ def _rpc(methods, code_fails=False):
 @pytest.mark.parametrize("to", [WRAPPED_SALT, ENTRY_POINT])
 def test_value_to_wrapped_salt_and_entry_point_is_refused(to):
     c = _client()
-    methods = []
+    methods: list[str] = []
     with patch.object(c, "_rpc_call", side_effect=_rpc(methods)), patch.object(c, "verify_network"), patch.object(
         c, "_eip155_chain_id", return_value=40204
     ):
@@ -56,7 +56,7 @@ def test_value_to_wrapped_salt_and_entry_point_is_refused(to):
 
 def test_value_to_a_plain_account_is_sent_as_before():
     c = _client()
-    methods = []
+    methods: list[str] = []
     with patch.object(c, "_rpc_call", side_effect=_rpc(methods)), patch.object(c, "verify_network"), patch.object(
         c, "_eip155_chain_id", return_value=40204
     ):
@@ -67,7 +67,7 @@ def test_value_to_a_plain_account_is_sent_as_before():
 
 def test_a_call_with_calldata_is_not_checked():
     c = _client()
-    methods = []
+    methods: list[str] = []
     with patch.object(c, "_rpc_call", side_effect=_rpc(methods)), patch.object(c, "verify_network"), patch.object(
         c, "_eip155_chain_id", return_value=40204
     ):
@@ -77,7 +77,7 @@ def test_a_call_with_calldata_is_not_checked():
 
 def test_unreadable_recipient_code_is_refused():
     c = _client()
-    methods = []
+    methods: list[str] = []
     with patch.object(c, "_rpc_call", side_effect=_rpc(methods, code_fails=True)), patch.object(
         c, "verify_network"
     ), patch.object(c, "_eip155_chain_id", return_value=40204):
