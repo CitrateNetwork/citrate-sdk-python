@@ -12,7 +12,12 @@ from .client import CitrateClient
 # COMPUTE-4: Compute marketplace manager
 from .compute import ComputeManager
 from .crypto import EncryptionConfig, KeyManager
-from .errors import CitrateError, InsufficientFundsError, ModelNotFoundError
+from .errors import (
+    CitrateError,
+    InsufficientFundsError,
+    ModelNotFoundError,
+    PriceUnavailableError,
+)
 from .farming import FarmingManager
 
 # LC.5.3: Learning / Staking / Classroom managers
@@ -84,6 +89,7 @@ __all__ = [
     "CitrateError",
     "ModelNotFoundError",
     "InsufficientFundsError",
+    "PriceUnavailableError",
     # LC.5.3: Learning managers
     "LearningManager",
     "StakingManager",

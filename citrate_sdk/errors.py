@@ -64,6 +64,13 @@ class TimeoutError(CitrateError):
     pass
 
 
+class PriceUnavailableError(CitrateError):
+    """An oracle price is stale, was never set, or its freshness cannot be read.
+
+    No price is returned; show "price unavailable", never a cached price (X21).
+    """
+
+
 class ConfigurationError(CitrateError):
     """SDK configuration error"""
     pass
