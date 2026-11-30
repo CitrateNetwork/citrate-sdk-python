@@ -43,6 +43,10 @@ def _event_topic(signature: str) -> str:
     return Web3.keccak(text=signature).hex().lower()
 
 
+#: Shown when a plain value transfer (no calldata) names an address that holds code.
+CONTRACT_RECIPIENT = "This address is a contract. Use its deposit function instead."
+
+
 class CitrateClient:
     """
     Main client for interacting with Citrate blockchain.
@@ -504,6 +508,21 @@ class CitrateClient:
         encoded = data if isinstance(data, str) else json.dumps(data)
         return self._sign_and_send(to_address, "0x" + encoded.encode().hex(), value, gas_limit)
 
+    def _check_plain_transfer_recipient(self, to_address: str) -> None:
+        """Refuse a plain value transfer (no calldata) to an address that holds code.
+
+        Value for a contract goes through that contract's own function. Data source:
+        ``eth_getCode`` on ``rpc_url``; code that cannot be read is refused too.
+        """
+        try:
+            code = self._rpc_call("eth_getCode", [to_address, "latest"])
+        except Exception as e:  # noqa: BLE001 - any failure fails closed
+            raise CitrateError(f"could not check the recipient: {e}") from e
+        if not isinstance(code, str) or not code.startswith("0x"):
+            raise CitrateError("could not check the recipient: eth_getCode returned no hex")
+        if code not in ("0x", "0x0"):
+            raise CitrateError(CONTRACT_RECIPIENT)
+
     def _sign_and_send(
         self, to_address: str | None, data_hex: str, value: int, gas_limit: int
     ) -> str:
@@ -517,6 +536,10 @@ class CitrateClient:
 
         # r1006: refuse another network (same chain id, different genesis) before signing.
         self.verify_network()
+
+        # A plain value transfer to a contract is refused before anything is signed.
+        if to_address is not None and data_hex in ("", "0x") and value > 0:
+            self._check_plain_transfer_recipient(to_address)
 
         # Get account info
         from_address = self.key_manager.get_address()
