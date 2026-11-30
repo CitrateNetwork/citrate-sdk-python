@@ -43,8 +43,12 @@ def _event_topic(signature: str) -> str:
     return Web3.keccak(text=signature).hex().lower()
 
 
-#: Shown when a plain value transfer (no calldata) names an address that holds code.
-CONTRACT_RECIPIENT = "This address is a contract. Use its deposit function instead."
+#: Shown when a plain value transfer (no calldata) names an address that holds code (other than a
+#: member's smart wallet).
+CONTRACT_RECIPIENT = (
+    "This address is a contract, so a plain transfer to it may never be credited to anyone. "
+    "Use the contract's own deposit function instead."
+)
 
 
 class CitrateClient:
@@ -511,16 +515,35 @@ class CitrateClient:
     def _check_plain_transfer_recipient(self, to_address: str) -> None:
         """Refuse a plain value transfer (no calldata) to an address that holds code.
 
-        Value for a contract goes through that contract's own function. Data source:
-        ``eth_getCode`` on ``rpc_url``; code that cannot be read is refused too.
+        Value for a contract goes through that contract's own function. The one exception is a
+        member's smart wallet: CitrateWalletFactory's ERC1967 proxy code whose implementation slot
+        holds the book's ``CitrateWallet`` (its ``receive()`` is empty, so the wallet is credited).
+        Data source: ``eth_getCode`` and ``eth_getStorageAt`` on ``rpc_url``; anything that cannot
+        be read is refused.
         """
+        from .identity.wallet import (
+            CITRATE_WALLET_PROXY_RUNTIME,
+            ERC1967_IMPLEMENTATION_SLOT,
+        )
+
         try:
             code = self._rpc_call("eth_getCode", [to_address, "latest"])
         except Exception as e:  # noqa: BLE001 - any failure fails closed
             raise CitrateError(f"could not check the recipient: {e}") from e
         if not isinstance(code, str) or not code.startswith("0x"):
             raise CitrateError("could not check the recipient: eth_getCode returned no hex")
-        if code not in ("0x", "0x0"):
+        if code in ("0x", "0x0"):
+            return
+        if code.lower() != CITRATE_WALLET_PROXY_RUNTIME:
+            raise CitrateError(CONTRACT_RECIPIENT)
+        try:
+            slot = self._rpc_call("eth_getStorageAt", [to_address, ERC1967_IMPLEMENTATION_SLOT, "latest"])
+        except Exception as e:  # noqa: BLE001 - any failure fails closed
+            raise CitrateError(f"could not check the recipient: {e}") from e
+        if not isinstance(slot, str) or not slot.startswith("0x") or len(slot) != 66:
+            raise CitrateError("could not check the recipient: eth_getStorageAt returned no word")
+        wallet_impl = str(_contract.aa_stack()["CitrateWallet"]).lower()
+        if slot.lower() != "0x" + "00" * 12 + wallet_impl[2:]:
             raise CitrateError(CONTRACT_RECIPIENT)
 
     def _sign_and_send(

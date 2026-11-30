@@ -26,6 +26,15 @@ _BODY = bytes.fromhex("5155f3363d3d373d3d363d7f360894a13ba1a3210667c828492db98dc
 _TAIL = bytes.fromhex("cc3735a920a3ca505d382bbc545af43d6000803e6038573d6000fd5b3d6000f3")
 _ZERO = "0x" + "00" * 20
 
+#: The runtime code CitrateWalletFactory deploys for every wallet: Solady's ERC1967 proxy
+#: (LibClone ``createDeterministicERC1967``), the tail of the init code hashed above. It reads its
+#: implementation from the ERC1967 slot, so the code is the same for every wallet.
+CITRATE_WALLET_PROXY_RUNTIME = "0x" + (_BODY[3:] + _TAIL).hex()
+#: keccak256 of that runtime; Core's transfer guard pins the same value.
+CITRATE_WALLET_PROXY_CODEHASH = "0x" + keccak(_BODY[3:] + _TAIL).hex()
+#: ERC1967 implementation slot (``bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1)``).
+ERC1967_IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc"
+
 
 class WalletPredictionError(Exception):
     pass

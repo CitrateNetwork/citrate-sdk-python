@@ -4,7 +4,6 @@ a scripted test fixture (patch.object on _rpc_call)."""
 from unittest.mock import MagicMock, patch
 
 import pytest
-
 from eth_utils import keccak
 
 from citrate_sdk._generated import contract as _contract
