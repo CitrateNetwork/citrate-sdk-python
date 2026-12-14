@@ -140,6 +140,7 @@ def test_every_gated_client_refuses_the_backslash_form(make: Any) -> None:
         make("http://evil.com\\@localhost")
 
 
+@pytest.mark.usefixtures("book_with_wallet")
 def test_wallet_verification_inherits_the_fix() -> None:
     """PBA-L6b-027 re-test: verify_wallet_address_on_chain uses the same gate."""
     calls: list[Any] = []

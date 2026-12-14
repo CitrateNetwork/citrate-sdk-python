@@ -44,9 +44,22 @@ def main() -> int:
     raw = CANONICAL.read_text(encoding="utf-8")
     # Minimal shape gate so a malformed canonical cannot pollute the vendored copy.
     doc = json.loads(raw)
-    if doc.get("schemaVersion") != 1:
-        print(f"[sync_contract] unexpected schemaVersion {doc.get('schemaVersion')}", file=sys.stderr)
+    # Schema 2 is the TOK1B book shape (chain.bookKind "tok1b": PQ account stack, TOK1B membership
+    # names). This SDK reads that shape only: a schema-1 artifact (an earlier network) or a later
+    # schema is refused, so a sync can never move the SDK onto a book its code does not understand.
+    if doc.get("schemaVersion") != 2:
+        print(f"[sync_contract] unexpected schemaVersion {doc.get('schemaVersion')}, this SDK reads schema 2",
+              file=sys.stderr)
         return 1
+    if doc.get("chain", {}).get("bookKind") != "tok1b":
+        print(f"[sync_contract] chain.bookKind {doc.get('chain', {}).get('bookKind')!r}, expected 'tok1b'",
+              file=sys.stderr)
+        return 1
+    for name in ("EntryPoint", "PQAccount", "PQAccountFactory", "Paymaster"):
+        if not re.fullmatch(r"0x[0-9a-fA-F]{40}", str(doc.get("aaStack", {}).get(name, ""))):
+            print(f"[sync_contract] aaStack.{name} is not an address ({doc.get('aaStack', {}).get(name)!r})",
+                  file=sys.stderr)
+            return 1
     if doc.get("chain", {}).get("chainId") != 40204:
         print(f"[sync_contract] chainId {doc.get('chain', {}).get('chainId')}, expected 40204", file=sys.stderr)
         return 1

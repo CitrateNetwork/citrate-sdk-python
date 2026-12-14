@@ -385,6 +385,7 @@ def _wallet_post(chain: int = 40204, code: str = "0x60", result: Any = "echo", e
     return post, calls
 
 
+@pytest.mark.usefixtures("book_with_wallet")
 class TestWalletPlumbing:
     def test_request_shape(self) -> None:
         post, calls = _wallet_post()
@@ -643,6 +644,7 @@ class TestIdTokenMore:
             verify_id_token(f"{h}.e30.sig", ISS, "c", JWKS)
 
 
+@pytest.mark.usefixtures("book_with_wallet")
 class TestWalletMore:
     def test_rpc_call_shapes_and_custom_implementation(self) -> None:
         impl = to_checksum_address("0x" + "ee" * 20)

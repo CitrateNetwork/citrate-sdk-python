@@ -11,6 +11,12 @@ from __future__ import annotations
 from citrate_sdk.identity import wallet
 
 USER_ID_4242 = "0x" + "42" * 32
+# The r1006 / r1007 factory and implementation. Neither is on TOK1B, the network of the vendored
+# book, so the vectors below pass them explicitly: they pin the formula, not a live contract.
+R1007 = {
+    "factory": "0x6ee3b59099c9c812cdf1c9e7e6ff166b2558434c",
+    "implementation": "0x2d742b98d867fc7363f530dd6d756622e4eb768d",
+}
 
 
 def _raises(exc, fn):
@@ -22,7 +28,7 @@ def _raises(exc, fn):
 
 
 def test_predict_matches_onchain_and_js():
-    assert wallet.predict_wallet_address(USER_ID_4242) == "0xEFf9CC174Cdcbe60FF9D8D2b469Fb94008C8336D"
+    assert wallet.predict_wallet_address(USER_ID_4242, **R1007) == "0xEFf9CC174Cdcbe60FF9D8D2b469Fb94008C8336D"
 
 
 def test_formula_reproduces_the_r1005_live_factory_answer():
@@ -33,20 +39,20 @@ def test_formula_reproduces_the_r1005_live_factory_answer():
     ) == "0x6Ef7617980a1fe91D3449315E8D48f99A68Bb5eA"
 
 
-def test_predict_uses_artifact_factory_and_impl_by_default():
-    from citrate_sdk._generated import contract
-    aa = contract.aa_stack()
-    explicit = wallet.predict_wallet_address(
-        USER_ID_4242, factory=aa["CitrateWalletFactory"], implementation=aa["CitrateWallet"]
+def test_predict_has_no_default_on_tok1b():
+    from citrate_sdk.errors import NotOnThisNetworkError
+    assert _raises(NotOnThisNetworkError, lambda: wallet.predict_wallet_address(USER_ID_4242))
+    assert _raises(
+        NotOnThisNetworkError,
+        lambda: wallet.predict_wallet_address(USER_ID_4242, factory=R1007["factory"]),
     )
-    assert explicit == wallet.predict_wallet_address(USER_ID_4242)
 
 
 def test_predict_deterministic_and_differs():
-    a = wallet.predict_wallet_address("0x" + "01" * 32)
-    b = wallet.predict_wallet_address("0x" + "02" * 32)
+    a = wallet.predict_wallet_address("0x" + "01" * 32, **R1007)
+    b = wallet.predict_wallet_address("0x" + "02" * 32, **R1007)
     assert a != b
-    assert wallet.predict_wallet_address("0x" + "01" * 32) == a
+    assert wallet.predict_wallet_address("0x" + "01" * 32, **R1007) == a
 
 
 def test_predict_rejects_bad_userid():

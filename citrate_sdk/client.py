@@ -542,8 +542,9 @@ class CitrateClient:
             raise CitrateError(f"could not check the recipient: {e}") from e
         if not isinstance(slot, str) or not slot.startswith("0x") or len(slot) != 66:
             raise CitrateError("could not check the recipient: eth_getStorageAt returned no word")
-        wallet_impl = str(_contract.aa_stack()["CitrateWallet"]).lower()
-        if slot.lower() != "0x" + "00" * 12 + wallet_impl[2:]:
+        # A network whose book has no CitrateWallet (TOK1B) has no such wallet to credit: refused.
+        wallet_impl = _contract.aa_stack().get("CitrateWallet")
+        if not isinstance(wallet_impl, str) or slot.lower() != "0x" + "00" * 12 + wallet_impl.lower()[2:]:
             raise CitrateError(CONTRACT_RECIPIENT)
 
     def _sign_and_send(

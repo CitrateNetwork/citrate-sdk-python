@@ -21,6 +21,7 @@ import sys
 
 from . import entitlements
 from ._generated import contract
+from .errors import NotOnThisNetworkError
 from .gateway import GatewayClient, GatewayError
 from .identity import wallet
 
@@ -57,12 +58,18 @@ def _cmd_wallet(args: argparse.Namespace) -> int:
     else:
         print("error: provide --user-id or --uuid", file=sys.stderr)
         return 2
+    # The book defaults apply unless the caller names a factory / implementation. On a network
+    # whose book has no CitrateWalletFactory the defaults refuse (NotOnThisNetworkError).
+    explicit = {k: v for k, v in (("factory", args.factory), ("implementation", args.implementation)) if v}
     try:
         if args.verify:
-            addr = wallet.verify_wallet_address_on_chain(user_id)
+            addr = wallet.verify_wallet_address_on_chain(user_id, **explicit)
             _print({"userId": user_id, "address": addr, "verifiedOnChain": True})
         else:
-            _print({"userId": user_id, "address": wallet.predict_wallet_address(user_id)})
+            _print({"userId": user_id, "address": wallet.predict_wallet_address(user_id, **explicit)})
+    except NotOnThisNetworkError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     except wallet.WalletPredictionError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
@@ -125,6 +132,9 @@ def build_parser() -> argparse.ArgumentParser:
     pw.add_argument("--user-id")
     pw.add_argument("--uuid")
     pw.add_argument("--verify", action="store_true", help="verify against the on-chain factory")
+    pw.add_argument("--factory", help="wallet factory address (default: the address book's, if it has one)")
+    pw.add_argument("--implementation",
+                    help="wallet implementation address (default: the address book's, if it has one)")
     pw.set_defaults(func=_cmd_wallet)
 
     pe = sub.add_parser("entitlement", help="Entitlement capabilities")

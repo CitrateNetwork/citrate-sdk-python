@@ -7,6 +7,24 @@ All notable changes to `citrate-labs-sdk` are documented here. This project adhe
 
 ### Changed
 
+- Breaking (0.x): the vendored address book and the genesis check move from r1007 to the TOK1B
+  network (live since 2026-12-11, chain id still 40204). The expected genesis is
+  `0xe369690404ecbcaeeeca7e9706ee0398e25c8d35e49c9752ff3fa94fdcdff82e`. The federation artifact
+  is schema 2 (`chain.bookKind` is `tok1b`); `scripts/sync_contract.py` refuses any other schema.
+- `contract.aa_stack()` names the TOK1B account stack (`EntryPoint`, `PQAccount`,
+  `PQAccountFactory`, `Paymaster`, `SenderCreator`, the guardian recovery modules).
+  `contract.membership()` names `MemberSBTv2` and `NodeGrantPool`; `CitrateMemberSBT` and
+  `MembershipStakeVault` are `None`. `contract.contracts()` is the 36 block-0 contracts of TOK1B.
+- New `NotOnThisNetworkError` (`NOT_ON_THIS_NETWORK`), `contract.require_address(group, name)`
+  and `contract.book_kind()`. A contract that is not on TOK1B has no entry in the book, and
+  `predict_wallet_address` / `verify_wallet_address_on_chain` raise the new error with the book
+  defaults (no CitrateWalletFactory or CitrateWallet on TOK1B) before any RPC call. They still
+  work with a factory and implementation the caller supplies.
+- A plain value transfer to an address that holds code is refused on TOK1B in every case: the
+  one earlier exception (a CitrateWallet proxy) needs a wallet implementation the book no longer
+  has.
+- Not in this change: a PQ account flow (address prediction and transfers for
+  `PQAccountFactory` accounts).
 - `TreasuryManager.get_credit_price_usd` fails closed on a stale or unset oracle price (X21, oracle
   v2 ADR fed#745 consumer C9). `BulkComputeGateway.currentCreditPriceUsd()` has no staleness
   check, so the manager first reads the gateway's `oracle()`, its `lastComputeUpdateBlock()` and

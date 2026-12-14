@@ -15,9 +15,11 @@ from citrate_sdk.identity.wallet import (
     ERC1967_IMPLEMENTATION_SLOT,
 )
 
-# The live 40204 book (citrate-chain contracts/addresses/40204.json, r1007): both are contracts.
+# Two addresses that hold code (the RPC double below answers code for them).
 WRAPPED_SALT = "0xaa918302b94a4b0e75e01e019cc6b819b4f7c906"
 ENTRY_POINT = "0x97d5391a647429233e202f99231743c53a648f3c"
+# The CitrateWallet implementation of the earlier networks. The TOK1B book has none.
+R1007_WALLET_IMPL = "0x2d742b98d867fc7363f530dd6d756622e4eb768d"
 PLAIN = "0x1111111111111111111111111111111111111111"
 # A CitrateWalletFactory smart wallet: Solady's ERC1967 proxy whose implementation slot holds the
 # book's CitrateWallet (receive() is empty, so a plain transfer credits the wallet).
@@ -53,7 +55,7 @@ def _rpc(methods, code_fails=False, slot_fails=False):
             if slot_fails:
                 raise CitrateError("unavailable")
             assert params[1] == ERC1967_IMPLEMENTATION_SLOT
-            impl = _contract.aa_stack()["CitrateWallet"] if params[0].lower() == SMART_WALLET else OTHER_IMPL
+            impl = R1007_WALLET_IMPL if params[0].lower() == SMART_WALLET else OTHER_IMPL
             return _slot(impl)
         if method == "eth_getTransactionCount":
             return "0x0"
@@ -131,11 +133,21 @@ def _send(to, **kw):
             return c, methods, None, e
 
 
-def test_value_to_a_citrate_wallet_is_sent():
-    c, methods, tx_hash, err = _send(SMART_WALLET)
+def test_value_to_a_citrate_wallet_is_sent_on_a_network_that_has_the_wallet():
+    book = {**_contract.aa_stack(), "CitrateWallet": R1007_WALLET_IMPL}
+    with patch.object(_contract, "aa_stack", return_value=book):
+        c, methods, tx_hash, err = _send(SMART_WALLET)
     assert err is None and tx_hash is not None
     assert methods[:2] == ["eth_getCode", "eth_getStorageAt"]
     assert methods[-1] == "eth_sendRawTransaction"
+
+
+def test_value_to_a_wallet_proxy_is_refused_on_tok1b_which_has_no_citrate_wallet():
+    assert "CitrateWallet" not in _contract.aa_stack()
+    c, methods, _, err = _send(SMART_WALLET)
+    assert err is not None and str(err) == CONTRACT_RECIPIENT
+    assert "eth_sendRawTransaction" not in methods
+    c.key_manager.sign_transaction.assert_not_called()
 
 
 def test_the_same_proxy_code_for_another_implementation_is_refused():

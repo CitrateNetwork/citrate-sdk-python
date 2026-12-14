@@ -16,6 +16,7 @@ from .errors import (
     CitrateError,
     InsufficientFundsError,
     ModelNotFoundError,
+    NotOnThisNetworkError,
     PriceUnavailableError,
 )
 from .farming import FarmingManager
@@ -89,6 +90,7 @@ __all__ = [
     "CitrateError",
     "ModelNotFoundError",
     "InsufficientFundsError",
+    "NotOnThisNetworkError",
     "PriceUnavailableError",
     # LC.5.3: Learning managers
     "LearningManager",
