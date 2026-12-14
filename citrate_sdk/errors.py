@@ -19,6 +19,16 @@ class WrongNetworkError(CitrateError):
         super().__init__(message, "WRONG_NETWORK", details)
 
 
+class NotOnThisNetworkError(CitrateError):
+    """The vendored address book has no such contract: it is not on this network.
+
+    Raised before any RPC call by helpers whose contract exists only on an earlier network.
+    """
+
+    def __init__(self, message: str, details: dict | None = None):
+        super().__init__(message, "NOT_ON_THIS_NETWORK", details)
+
+
 class NetworkError(CitrateError):
     """Network communication errors"""
     pass

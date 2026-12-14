@@ -1,4 +1,11 @@
-"""r1007 address book + genesis guard (file name kept from the r1006 version).
+"""Address book + genesis guard (file name kept from the r1006 version).
+
+The vendored book is the TOK1B book since 2026-12-11; r1007, like r1006 and r1005 before it, is
+now another network on the same chain id and is refused. The constant ``R1007`` below is kept as
+the name of "the book genesis" and holds the TOK1B hash; tests/test_tok1b_network.py covers the
+TOK1B names and the refusals for contracts that are not on it.
+
+Earlier header (r1007):
 
 r1005, r1006 and r1007 share chain id 40204, so the SPY-B-005 / PBA-L6b-042 chain-id pins cannot
 tell them apart. The vendored artifact is the r1007 root book (citrate-chain
@@ -23,7 +30,8 @@ from citrate_sdk.errors import CitrateError, ConfigurationError, WrongNetworkErr
 from citrate_sdk.identity import wallet
 from citrate_sdk.learning import StakingManager
 
-R1007 = "0xcf68634502b4fca1e977ac8dd35aa006bb40c04208d5cd55f1c2b508bba96631"
+R1007 = "0xe369690404ecbcaeeeca7e9706ee0398e25c8d35e49c9752ff3fa94fdcdff82e"  # the book genesis (TOK1B)
+R1007_RETIRED = "0xcf68634502b4fca1e977ac8dd35aa006bb40c04208d5cd55f1c2b508bba96631"
 R1006 = "0xa3651a272fe411948cbb4cf7cca4cee44be4248d32ab4376cea7636821c6cdd4"
 R1005 = "0x1dcfc4909dd9fdcb0f03c823d627e4b2032cc86bef5fc4561030d6c64b9775f1"
 KEY = "0x" + "11" * 32
@@ -33,24 +41,26 @@ ADDRS = dict.fromkeys(("computePool", "disputeResolution"), "0x" + "02" * 20)
 
 # ── the vendored book ────────────────────────────────────────────────────────
 
-def test_artifact_carries_the_r1007_genesis() -> None:
+def test_artifact_carries_the_tok1b_genesis() -> None:
     assert contract.genesis_hash() == R1007
+    assert contract.genesis_hash() != R1007_RETIRED
 
 
-def test_book_points_at_r1007_contracts() -> None:
+def test_book_has_no_r1007_contracts() -> None:
     aa = contract.aa_stack()
-    assert aa["CitrateWalletFactory"].lower() == "0x6ee3b59099c9c812cdf1c9e7e6ff166b2558434c"
-    assert aa["CitratePaymaster"].lower() == "0x5a1e2d73f8154a01a78b56e551c977cb8327ff56"
-    assert contract.contracts()["ComputeMarketplace"].lower() == "0x2fec2ac1dde3a1a749c84d487738904cd2ed50c2"
+    assert "CitrateWalletFactory" not in aa
+    assert "CitratePaymaster" not in aa
+    assert "ComputeMarketplace" not in contract.contracts()
+    blob = json.dumps(contract.federation_contract()).lower()
+    for dead in ("0x6ee3b590", "0x5a1e2d73", "0x2fec2ac1"):
+        assert dead not in blob, dead
 
 
-def test_book_drops_retired_contracts_and_carries_the_r1007_post_genesis_ones() -> None:
+def test_book_drops_retired_contracts_and_the_r1007_post_genesis_ones() -> None:
     names = contract.contracts()
-    for gone in ("LiquidStakingPool", "CitAgentTimelock"):
+    for gone in ("LiquidStakingPool", "CitAgentTimelock", "TenantHierarchy", "DefensePrimeComplianceRegistry"):
         assert gone not in names
-    # The root book folds the post-genesis contracts in: r1007 POSTGENESIS_DEPLOYER nonce 0.
-    assert names["TenantHierarchy"].lower() == "0x92f2bc7e1b33841de1b138fe28cf202222562cc3"
-    assert "DefensePrimeComplianceRegistry" in names
+    assert "0x92f2bc7e" not in json.dumps(contract.federation_contract()).lower()
 
 
 def test_no_r1006_post_genesis_address_leaks() -> None:
@@ -265,12 +275,14 @@ def _wallet_post(genesis: str) -> Any:
     return fake_post
 
 
+@pytest.mark.usefixtures("book_with_wallet")
 def test_wallet_verify_refuses_an_r1006_node() -> None:
     with mock.patch.object(wallet.requests, "post", _wallet_post(R1006)):
         with pytest.raises(WrongNetworkError):
             wallet.verify_wallet_address_on_chain(UID, rpc_url="https://rpc.example")
 
 
+@pytest.mark.usefixtures("book_with_wallet")
 def test_wallet_verify_passes_on_r1007() -> None:
     with mock.patch.object(wallet.requests, "post", _wallet_post(R1007)):
         assert wallet.verify_wallet_address_on_chain(UID, rpc_url="https://rpc.example") == \

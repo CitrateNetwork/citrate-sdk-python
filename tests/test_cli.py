@@ -21,9 +21,20 @@ def test_entry_point_resolves_and_help_returns():
 
 
 def test_wallet_predict_matches_onchain_vector():
-    rc, out = _run(["wallet", "predict", "--user-id", "0x" + "42" * 32])
+    # The vector was taken on the r1007 network; TOK1B has no CitrateWalletFactory, so the
+    # factory and implementation it was computed for are passed explicitly.
+    rc, out = _run(["wallet", "predict", "--user-id", "0x" + "42" * 32,
+                    "--factory", "0x6ee3b59099c9c812cdf1c9e7e6ff166b2558434c",
+                    "--implementation", "0x2d742b98d867fc7363f530dd6d756622e4eb768d"])
     assert rc == 0
     assert "0xEFf9CC174Cdcbe60FF9D8D2b469Fb94008C8336D" in out
+
+
+def test_wallet_predict_with_book_defaults_says_not_on_this_network(capsys):
+    rc, out = _run(["wallet", "predict", "--user-id", "0x" + "42" * 32])
+    assert rc == 1
+    assert "address" not in out
+    assert "CitrateWalletFactory is not on this network" in capsys.readouterr().err
 
 
 def test_entitlement_capabilities():

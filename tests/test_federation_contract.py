@@ -1,7 +1,7 @@
-"""DEVX-S0 / F1 — the vendored federation contract pins the r1006 book (genesis 0xa3651a27…).
+"""DEVX-S0 / F1: the vendored federation contract pins the TOK1B book (genesis 0xe3696904...).
 
-citrate-chain contracts/addresses/r1006/40204.json (final since a857443e; every contract is in
-block 0), via citrate-federation gen-contract.
+citrate-chain contracts/addresses/40204.json (bookKind tok1b; every contract is in block 0), via
+citrate-federation gen-contract (schema 2). tests/test_tok1b_network.py covers the refusals.
 """
 from __future__ import annotations
 
@@ -14,17 +14,20 @@ def test_chain_id_is_40204():
     assert contract.ws_url() == "wss://rpc.citrate.ai/ws"
 
 
-def test_aa_stack_pins_the_r1006_addresses():
+def test_aa_stack_pins_the_tok1b_addresses():
     aa = contract.aa_stack()
-    assert aa["EntryPoint"].lower() == "0x97d5391a647429233e202f99231743c53a648f3c"
-    assert aa["CitrateWalletFactory"].lower() == "0x6ee3b59099c9c812cdf1c9e7e6ff166b2558434c"
-    assert aa["CitratePaymaster"].lower() == "0x5a1e2d73f8154a01a78b56e551c977cb8327ff56"
+    assert aa["EntryPoint"] == "0x6d4179b8d1e8a0e66eefd1726782aaf7f519019c"
+    assert aa["PQAccountFactory"] == "0x24f277ecf319748da2bf58b217b3de9009b0fa5b"
+    assert aa["Paymaster"] == "0x3a515eed7191df0f8b453ecd974b6551c9a7d258"
+    # The r1006 / r1007 account stack is not on TOK1B.
+    assert "CitrateWalletFactory" not in aa and "CitratePaymaster" not in aa
 
 
 def test_membership_addresses_present():
     m = contract.membership()
-    assert m["CitrateMemberSBT"].lower() == "0x883165132776171fbcfde2d3c789ef5bdb0d060d"
-    assert m["MembershipStakeVault"].lower() == "0xd6632ea2179d047d2460f1de90abcc519839555e"
+    assert m["MemberSBTv2"] == "0xb35848ea81b1070849641d382b6052b486c7ad3c"
+    assert m["NodeGrantPool"] == "0xb5033704675414a784e0b82a4d8dba7e18b635cb"
+    assert m["CitrateMemberSBT"] is None and m["MembershipStakeVault"] is None
 
 
 def test_entitlement_vocabulary():

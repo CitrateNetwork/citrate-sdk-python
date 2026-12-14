@@ -63,12 +63,19 @@ def _erc1967_init_code_hash(implementation: str) -> bytes:
 def predict_wallet_address(
     user_id: str, factory: str | None = None, implementation: str | None = None
 ) -> str:
-    """Predict the counterfactual smart-wallet address for a userId. Pure + offline."""
+    """Predict the counterfactual smart-wallet address for a userId. Pure + offline.
+
+    ``factory`` and ``implementation`` default to the book's CitrateWalletFactory and
+    CitrateWallet. TOK1B has neither (member accounts there are PQ accounts, which this SDK does
+    not build yet), so the defaults raise ``NotOnThisNetworkError``; pass both for a network that
+    has them.
+    """
     if not (isinstance(user_id, str) and user_id.startswith("0x") and len(user_id) == 66):
         raise WalletPredictionError("userId must be a 0x-prefixed 32-byte hex string")
-    aa = _contract.aa_stack()
-    f = factory or aa["CitrateWalletFactory"]
-    impl = implementation or aa["CitrateWallet"]
+    # Not on TOK1B: without a caller-supplied factory and implementation this raises
+    # NotOnThisNetworkError instead of predicting an address no contract will ever deploy.
+    f = factory or _contract.require_address("aaStack", "CitrateWalletFactory")
+    impl = implementation or _contract.require_address("aaStack", "CitrateWallet")
     if to_checksum_address(f) == to_checksum_address(_ZERO):
         raise WalletPredictionError("factory cannot be the zero address")
     salt = keccak(bytes.fromhex(user_id[2:]))
@@ -111,14 +118,13 @@ def verify_wallet_address_on_chain(
     MITM or a wrong-chain RPC cannot make "verified" pass by echoing the
     publicly computable prediction.
 
-    r1006: the same chain id is not the same network (r1005, r1006 and r1007 are all 40204).
+    r1006: the same chain id is not the same network (r1005, r1006, r1007 and TOK1B are all 40204).
     When neither ``factory`` nor ``chain_id`` is overridden (the vendored book is being
     verified), block 0 must be the book's genesis; ``expected_genesis_hash`` overrides it and
     ``None`` skips it. Raises ``WrongNetworkError`` otherwise.
     """
     local = predict_wallet_address(user_id, factory=factory, implementation=implementation)
-    aa = _contract.aa_stack()
-    f = factory or aa["CitrateWalletFactory"]
+    f = factory or _contract.require_address("aaStack", "CitrateWalletFactory")
     url = enforce_transport_security(rpc_url or _contract.rpc_url(), allow_insecure_http=allow_insecure_http)
     expected_chain = int(chain_id) if chain_id is not None else _contract.chain_id()
 
