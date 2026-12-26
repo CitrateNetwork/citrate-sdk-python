@@ -17,6 +17,9 @@ All notable changes to `citrate-labs-sdk` are documented here. This project adhe
 
 ### Migrate to TOK1B
 
+- **Breaking change for docs builds.** Drop `[docs]` from `citrate-labs-sdk[docs]` and
+  declare Sphinx dependencies in your own docs project. Atlas generates the SDK reference
+  from source and CLI help with `citrate-docs/scripts/gen-api-refs.mjs`.
 - Run `citrate doctor` or `client.network_report()` to check the RPC identity and genesis.
   `list_models(owner, limit)` now sends positional filters and `get_model_info` unwraps the
   node's `model` field. Flat legacy details remain supported.

@@ -74,6 +74,13 @@ For development, install with `python -m pip install -e '.[dev]'` or use
 `pyproject.toml` is the single source of truth for dependencies (`requests`, `cryptography`,
 `eth-account`, `web3`, `numpy`). The install exposes the `citrate` console script.
 
+### Breaking change for documentation builds
+
+The `[docs]` extra has been removed. Change `citrate-labs-sdk[docs]` to `citrate-labs-sdk`
+and declare any Sphinx tools you use in your own documentation project. Atlas generates the
+Citrate SDK reference from Python source and CLI help with
+`citrate-docs/scripts/gen-api-refs.mjs`.
+
 ## Run locally
 This is a library plus a CLI. Install it into your environment, then either import it or use
 the CLI:
