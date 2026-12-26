@@ -26,7 +26,6 @@ import rlp  # type: ignore[import-untyped]
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from citrate_sdk import CitrateClient, KeyManager
-from citrate_sdk._generated import contract as _contract
 from citrate_sdk.crypto import EncryptionConfig
 from citrate_sdk.errors import CitrateError
 from citrate_sdk.finite_field import (
@@ -35,6 +34,7 @@ from citrate_sdk.finite_field import (
     split_secret_bytes,
 )
 from citrate_sdk.models import ModelConfig
+from tests._chain_rpc import LEGACY_GENESIS
 
 _spec = importlib.util.spec_from_file_location(
     "keyshare_leak_tripwire", Path(__file__).resolve().parents[1] / "scripts" / "keyshare_leak_tripwire.py"
@@ -51,14 +51,14 @@ MODEL = b"SECRET-MODEL-WEIGHTS" * 100
 def _client(tmp_path: Path) -> tuple[CitrateClient, dict[str, Any], Path]:
     mp = tmp_path / "m.onnx"
     mp.write_bytes(MODEL)
-    client = CitrateClient("http://localhost:8545", private_key=OWNER)
+    client = CitrateClient("http://localhost:8545", private_key=OWNER, expected_genesis_hash=LEGACY_GENESIS)
     box: dict[str, Any] = {}
 
     def fake_rpc(method: str, params: Any = None) -> Any:
         if method == "eth_getTransactionCount":
             return "0x0"
         if method == "eth_getBlockByNumber":  # r1006 genesis guard reads block 0
-            return {"number": "0x0", "hash": _contract.genesis_hash()}
+            return {"number": "0x0", "hash": LEGACY_GENESIS}
         if method == "eth_chainId":
             return hex(40204)
         if method == "eth_gasPrice":

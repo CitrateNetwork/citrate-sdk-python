@@ -70,7 +70,7 @@ from .verify import (
     wait_for_verification,
 )
 
-__version__ = "0.9.0"
+__version__ = "0.10.0rc1"
 __author__ = "Citrate Team"
 
 __all__ = [

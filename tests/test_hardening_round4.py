@@ -20,10 +20,10 @@ from typing import Any
 import pytest
 
 from citrate_sdk import KeyManager, crypto
-from citrate_sdk._generated import contract as _contract
 from citrate_sdk.crypto import assert_no_key_share_material
 from citrate_sdk.errors import CitrateError
 from citrate_sdk.learning import ClassroomManager
+from tests._chain_rpc import LEGACY_GENESIS
 
 SECP256K1_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
 VECTORS = Path(__file__).parent / "fixtures" / "share_guard_vectors.json"
@@ -35,12 +35,12 @@ def _mgr() -> tuple[ClassroomManager, list[Any]]:
 
     def rpc(method: str, params: Any) -> Any:
         if method == "eth_getBlockByNumber":  # r1006 genesis guard reads block 0
-            return {"number": "0x0", "hash": _contract.genesis_hash()}
+            return {"number": "0x0", "hash": LEGACY_GENESIS}
         if method == "eth_chainId":
             return hex(40204)
         sent.append(params)
         return "0xhash"
-    return ClassroomManager(rpc, default_account="0x" + "01" * 20, classroom_address="0x" + "02" * 20), sent
+    return ClassroomManager(rpc, expected_genesis_hash=LEGACY_GENESIS, default_account="0x" + "01" * 20, classroom_address="0x" + "02" * 20), sent
 
 
 @pytest.mark.parametrize("secret", [

@@ -86,8 +86,26 @@ def assert_genesis(rpc_call: Callable[[str, list[Any]], Any], expected: str) -> 
         )
 
 
-def pinned_send(manager: Any, tx: dict[str, Any]) -> str:
-    """Assert the node's chain and genesis (cached per manager) and send ``tx``."""
+def require_direct_write(chain_id: int, genesis: str | None) -> None:
+    """Reject legacy EOA transactions under citrate-chain tok1b_eoa rules E-1 through E-5."""
+    if chain_id != _contract.chain_id():
+        return
+    if genesis is None:
+        raise WrongNetworkError(
+            "Direct writes on chain 40204 require an explicit genesis pin. "
+            "Use a distinct chain id for a local development network."
+        )
+    if genesis == _contract.genesis_hash() and _contract.book_kind() == "tok1b":
+        raise CitrateError(
+            "TOK1B requires an approved PQAccount operation. This legacy transaction "
+            "cannot be submitted. Use Core for supported member calls.",
+            "PQ_ACCOUNT_REQUIRED",
+            {"chainId": chain_id, "genesisHash": genesis},
+        )
+
+
+def check_manager_write(manager: Any) -> None:
+    """Verify identity and direct-send capability before a manager creates or signs a write."""
     expected = cast(int, manager._expected_chain_id)
     if not getattr(manager, "_chain_verified", False):
         raw = manager._rpc_call("eth_chainId", [])
@@ -106,5 +124,11 @@ def pinned_send(manager: Any, tx: dict[str, Any]) -> str:
             genesis = resolve_expected_genesis(UNSET, expected)
         if genesis is not None:
             assert_genesis(manager._rpc_call, genesis)
+        require_direct_write(expected, genesis)
         manager._chain_verified = True
-    return cast(str, manager._rpc_call("eth_sendTransaction", [dict(tx, chainId=hex(expected))]))
+
+
+def pinned_send(manager: Any, tx: dict[str, Any]) -> str:
+    """Verify the manager's chain before sending a legacy transaction."""
+    check_manager_write(manager)
+    return cast(str, manager._rpc_call("eth_sendTransaction", [dict(tx, chainId=hex(manager._expected_chain_id))]))

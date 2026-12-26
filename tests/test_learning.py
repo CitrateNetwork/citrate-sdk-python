@@ -24,7 +24,7 @@ from citrate_sdk.learning import (
     LearningManager,
     StakingManager,
 )
-from tests._chain_rpc import chain_rpc
+from tests._chain_rpc import LEGACY_GENESIS, chain_rpc
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -65,6 +65,7 @@ class TestLearningManager:
     def _make_manager(self, rpc_call=None):
         return LearningManager(
             rpc_call=rpc_call or MagicMock(),
+            expected_genesis_hash=LEGACY_GENESIS,
             default_account=DEFAULT_ACCOUNT,
             contract_addresses={
                 "learningPool": FAKE_POOL_ADDR,
@@ -196,6 +197,7 @@ class TestStakingManager:
     def _make_manager(self, rpc_call=None):
         return StakingManager(
             rpc_call=rpc_call or MagicMock(),
+            expected_genesis_hash=LEGACY_GENESIS,
             default_account=DEFAULT_ACCOUNT,
             staking_address=FAKE_STAKING_ADDR,
         )
@@ -279,6 +281,7 @@ class TestClassroomManager:
     def _make_manager(self, rpc_call=None):
         return ClassroomManager(
             rpc_call=rpc_call or MagicMock(),
+            expected_genesis_hash=LEGACY_GENESIS,
             default_account=DEFAULT_ACCOUNT,
             classroom_address=FAKE_CLASSROOM_ADDR,
         )

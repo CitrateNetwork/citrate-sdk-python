@@ -77,13 +77,13 @@ def test_exchange_code_with_the_matching_nonce_still_succeeds() -> None:
 def _deploy_client(sent: list[str]) -> CitrateClient:
     # This fake RPC serves no block 0; the genesis guard is pinned in
     # test_r1006_network_guard.py, so it is off here.
-    client = CitrateClient("http://localhost:8545", private_key=OWNER, expected_genesis_hash=None)
+    client = CitrateClient("http://localhost:8545", private_key=OWNER, chain_id=31337)
 
     def rpc(method: str, params: Any = None) -> Any:
         if method == "eth_sendRawTransaction":
             sent.append(params[0])
             return "0x" + "ab" * 32
-        return {"eth_getTransactionCount": "0x0", "eth_chainId": hex(40204), "eth_gasPrice": "0x1"}[method]
+        return {"eth_getTransactionCount": "0x0", "eth_chainId": hex(31337), "eth_gasPrice": "0x1"}[method]
 
     stubs: dict[str, Any] = {
         "_rpc_call": rpc,

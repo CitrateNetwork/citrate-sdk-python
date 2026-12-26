@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 
+import pytest
+
+from citrate_sdk._generated.contract import federation_contract
 from citrate_sdk.cli import main
 
 
@@ -48,3 +52,35 @@ def test_contract_section():
     rc, out = _run(["contract", "--section", "chain"])
     assert rc == 0
     assert "40204" in out
+
+
+@pytest.mark.parametrize("args", [[], ["--section", "all"]])
+def test_contract_prints_complete_artifact(args):
+    rc, out = _run(["contract", *args])
+    assert rc == 0
+    assert json.loads(out) == federation_contract()
+
+
+@pytest.mark.parametrize("section", [
+    "contracts", "precompiles", "provenance", "chain", "identity", "gateway", "entitlements",
+])
+def test_contract_prints_only_requested_section(section):
+    rc, out = _run(["contract", "--section", section])
+    assert rc == 0
+    assert json.loads(out) == federation_contract()[section]
+
+
+def test_contract_aa_keeps_membership():
+    rc, out = _run(["contract", "--section", "aa"])
+    assert rc == 0
+    fc = federation_contract()
+    assert json.loads(out) == {"aaStack": fc["aaStack"], "membership": fc["membership"]}
+
+
+def test_contract_rejects_unknown_section(capsys):
+    with pytest.raises(SystemExit) as err:
+        main(["contract", "--section", "typo"])
+    assert err.value.code == 2
+    captured = capsys.readouterr()
+    assert not captured.out
+    assert "typo" in captured.err

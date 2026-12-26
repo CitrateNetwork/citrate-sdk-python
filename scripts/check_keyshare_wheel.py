@@ -10,8 +10,8 @@ only, and drives the public ``CitrateClient.deploy_model`` with a capturing RPC:
    the model key (scripts/keyshare_leak_tripwire.py);
 3. the holders must still rebuild the key from their envelopes.
 
-The wheel's genesis guard stays on: the capturing RPC answers block 0 with the wheel's
-vendored genesis, and a client on another genesis must refuse before sending.
+The wheel must refuse both a wrong genesis and direct calls on TOK1B. Exercise legacy
+calldata only against an explicitly pinned prior genesis.
 
 Usage: python scripts/check_keyshare_wheel.py [path/to/citrate_labs_sdk-*.whl]
 """
@@ -71,13 +71,12 @@ def main() -> None:
     holders = ["0x" + "22" * 32, "0x" + "33" * 32, "0x" + "44" * 32]
     model = work / "m.onnx"
     model.write_bytes(b"SECRET-MODEL-WEIGHTS" * 100)
-    # The wheel's network guard stays on: block 0 is answered with the wheel's own vendored
-    # genesis, so the guard runs and passes before the key-share checks below.
+    # Verify the vendored network and separately exercise the legacy deploy path.
     genesis = wheel_contract.genesis_hash()
     if not isinstance(genesis, str) or len(genesis) != 66:
         fail(f"wheel genesis_hash() is not a 32-byte hash: {genesis!r}")
 
-    def capturing_client(block0_hash: str) -> tuple[Any, dict[str, Any]]:
+    def capturing_client(block0_hash: str, expected: str = genesis) -> tuple[Any, dict[str, Any]]:
         box: dict[str, Any] = {"block0_reads": 0}
 
         def rpc(method: str, params: Any = None) -> Any:
@@ -96,7 +95,7 @@ def main() -> None:
             raise AssertionError(method)
 
         # Port 1 is never a node; every RPC below is answered by the stub.
-        c = CitrateClient("http://127.0.0.1:1", private_key=owner)
+        c = CitrateClient("http://127.0.0.1:1", private_key=owner, expected_genesis_hash=expected)
         stubs: dict[str, Any] = {
             "_rpc_call": rpc,
             "_upload_to_ipfs": lambda data: "bafyFAKE",
@@ -118,7 +117,15 @@ def main() -> None:
     if "raw" in other_box:
         fail("a transaction was sent to an RPC on another genesis")
 
-    client, box = capturing_client(genesis)
+    current, current_box = capturing_client(genesis)
+    try:
+        current.deploy_model(model, ModelConfig(name="m"))
+        fail("the wheel allowed a direct TOK1B model deployment")
+    except CitrateError as e:
+        if e.error_code != "PQ_ACCOUNT_REQUIRED" or "raw" in current_box:
+            fail("the TOK1B write guard did not refuse before sending")
+    legacy = "0xcf68634502b4fca1e977ac8dd35aa006bb40c04208d5cd55f1c2b508bba96631"
+    client, box = capturing_client(legacy, expected=legacy)
 
     try:
         client.deploy_model(model, ModelConfig(name="m", encrypted=True, encryption_config=EncryptionConfig(

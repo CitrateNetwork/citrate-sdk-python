@@ -12,7 +12,7 @@ from citrate_sdk._generated import contract
 from citrate_sdk.identity.client import IdentityClient
 
 ID = contract.identity()
-CLIENT_ID = "citrate-core"
+CLIENT_ID = "third-party-oidc-test"
 KID = "kid-1"
 
 _key = rsa.generate_private_key(public_exponent=65537, key_size=2048)

@@ -109,12 +109,12 @@ class TestStructuralGuard:
     def test_deploy_refuses_renamed_share_field(self, tmp_path: Path) -> None:
         mp = tmp_path / "m.onnx"
         mp.write_bytes(b"w")
-        client = CitrateClient("http://localhost:8545", private_key=OWNER)
+        client = CitrateClient("http://localhost:8545", private_key=OWNER, chain_id=31337)
         sent: list[Any] = []
 
         def rpc(method: str, params: Any = None) -> Any:
             sent.append(method)
-            return "0x0"
+            return hex(31337) if method == "eth_chainId" else "0x0"
         stubs: dict[str, Any] = {"_rpc_call": rpc, "_upload_to_ipfs": lambda d: "bafy"}
         for name, fn in stubs.items():
             setattr(client, name, fn)

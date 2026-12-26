@@ -32,6 +32,7 @@ from citrate_sdk.compute import (
     ZKCommitmentError,
     effective_tier,
 )
+from tests._chain_rpc import LEGACY_GENESIS
 
 POOL = "0x" + "aa" * 20
 MARKET = "0x" + "ab" * 20
@@ -72,7 +73,7 @@ class Rpc:
     def __call__(self, method: str, params: list[Any]) -> Any:
         assert isinstance(params, list), f"{method}: params must be a JSON array"
         if method == "eth_getBlockByNumber":  # r1006 genesis guard reads block 0
-            return {"number": "0x0", "hash": _contract.genesis_hash()}
+            return {"number": "0x0", "hash": LEGACY_GENESIS}
         if method == "eth_chainId":
             return hex(self.chain_id)
         if method == "eth_blockNumber":
@@ -97,6 +98,7 @@ def _sel(sig: str) -> str:
 def _mgr(rpc: Rpc) -> ComputeManager:
     return ComputeManager(
         rpc,
+        expected_genesis_hash=LEGACY_GENESIS,
         default_account=ACCT,
         contract_addresses={
             "computePool": POOL,
@@ -221,7 +223,7 @@ def test_commitment_tier_job_keeps_input_bytes() -> None:
 
 def test_marketplace_address_falls_back_to_compute_pool() -> None:
     rpc = Rpc()
-    ComputeManager(rpc, default_account=ACCT, contract_addresses={"computePool": POOL}).post_job(
+    ComputeManager(rpc, expected_genesis_hash=LEGACY_GENESIS, default_account=ACCT, contract_addresses={"computePool": POOL}).post_job(
         MODEL, "x", "1", "Commitment"
     )
     assert rpc.sent[-1]["to"] == POOL

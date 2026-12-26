@@ -29,6 +29,7 @@ from eth_utils import keccak
 
 from ._chain_guard import (
     UNSET,
+    check_manager_write,
     expected_chain_id,
     pinned_send,
     resolve_expected_genesis,
@@ -554,8 +555,8 @@ class StakingManager(_RpcMixin):
         if not self._staking_address:
             raise ConfigurationError(
                 "LiquidStakingPool contract address not configured. LiquidStakingPool is not in the "
-                "r1007 address book (it is not deployed on r1007, as on r1006), so there is no default; "
-                "pass staking_address only for a network that has it."
+                "current address book, so there is no default. "
+                "Pass staking_address only for a network that has it."
             )
         return self._staking_address
 
@@ -739,6 +740,7 @@ class ClassroomManager(_RpcMixin):
         return self._classroom_address
 
     def _new_invite(self, invite_code: str | None) -> bytes:
+        check_manager_write(self)
         secret = invite_code if invite_code is not None else "0x" + secrets.token_bytes(32).hex()
         account = _invite_account(secret)
         self.last_invite_code = secret
@@ -784,6 +786,7 @@ class ClassroomManager(_RpcMixin):
         addr = self._require_address()
         if not self._default_account:
             raise ConfigurationError("defaultAccount not configured; required for write operations.")
+        check_manager_write(self)
         account = _invite_account(invite_secret)
         commitment = _invite_commitment(account.address)
         raw = self._eth_call(addr, self._iface.encode_function_data("codeToTeacher", [commitment]))

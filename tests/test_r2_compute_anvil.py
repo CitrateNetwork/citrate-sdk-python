@@ -3,7 +3,7 @@
 Skipped unless ``CITRATE_R2_ANVIL_ADDRS`` points at the addresses JSON written
 by the chain-main deploy (keys: ComputeMarketplace, ComputePool,
 ComputePoolTraining, InferenceRouter) and ``CITRATE_R2_ANVIL_RPC`` (default
-http://127.0.0.1:8599) serves a chain whose id is 40204 with anvil's unlocked
+http://127.0.0.1:8599) serves a chain whose id is 31337 with anvil's unlocked
 default accounts. Uses default accounts 3 and 4 only.
 """
 from __future__ import annotations
@@ -77,7 +77,7 @@ def mgr(account: str) -> ComputeManager:
             "inferenceRouter": a["InferenceRouter"],
             "computePoolTraining": a["ComputePoolTraining"],
         },
-        chain_id=40204,
+        chain_id=31337,
     )
 
 

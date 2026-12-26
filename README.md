@@ -1,7 +1,18 @@
+---
+created: 2026-12-26T23:14:50Z
+branch: feat/tok1b-sdk-20261226
+author: Citrate SDK maintainers and Codex
+status: candidate
+sprint: SDK-TOK1B
+---
+
 # citrate-sdk-python
 
+> **Unpublished release candidate 0.10.0rc1.** Version 0.9.0 on PyPI still defaults
+> to r1007. For TOK1B, [install from the candidate checkout](#install-from-the-candidate-checkout).
+
 *Part of the **[Citrate Network](https://citrate.ai)** — own the means of computation. · [Docs](https://docs.citrate.ai) · [Run a node](https://citrate.ai/download) · [Contribute → free membership](https://github.com/CitrateNetwork/.github/blob/main/CONTRIBUTING.md)*
-> The Python SDK and `citrate` CLI for the Citrate Network (chain **40204**) — connect to the chain, deploy/run models, encrypt inference inputs, and call the inference gateway.
+> The Python SDK and `citrate` CLI for the Citrate Network (chain **40204**) — check the node and chain, inspect models, verify member sessions and call the inference gateway.
 
 ## What it is
 `citrate-labs-sdk` is the Python client for the Citrate distributed-AI network: a JSON-RPC
@@ -11,7 +22,7 @@ crypto envelope for encrypted inference, an OpenAI-compatible `GatewayClient`, a
 artifact and enforced at signing time (a hostile RPC cannot make you sign for another
 chain). It mirrors the canonical TypeScript SDK (`@citratelabs/sdk`) and may lag it.
 
-Tokenomics are not yet determined; see [docs.citrate.ai](https://docs.citrate.ai).
+See the [release notes](CHANGELOG.md) for migration steps from r1007.
 
 This release carries the **TOK1B** address book (citrate-chain's root book
 `contracts/addresses/40204.json`, genesis block `0xe3696904…dff82e`, the live network since
@@ -43,21 +54,23 @@ python3 -m pip --version
 # Optional, only for "Connect it locally": a local Citrate devnet node on :8545
 ```
 
-## Build from source
+## Install from the candidate checkout
+
+Start in the root of the reviewed `citrate-sdk-python` checkout for **0.10.0rc1**.
+Confirm the source version before installing in a fresh environment.
+
 ```bash
-git clone https://github.com/CitrateNetwork/citrate-sdk-python.git
-cd citrate-sdk-python
-
-# pip (editable install with dev extras)
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e '.[dev]'
-
-# --- or with uv (uses the committed uv.lock) ---
-# uv sync
-
-pytest                 # run the test suite
-citrate contract       # smoke-test the CLI: prints the federation contract table
+grep -Fx 'version = "0.10.0rc1"' pyproject.toml || exit 1
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+python -c 'import citrate_sdk; assert citrate_sdk.__version__ == "0.10.0rc1"'
+citrate contract
 ```
+
+For development, install with `python -m pip install -e '.[dev]'` or use
+`uv sync --frozen --extra dev` and `uv run --frozen pytest` for the locked test environment.
+
 `pyproject.toml` is the single source of truth for dependencies (`requests`, `cryptography`,
 `eth-account`, `web3`, `numpy`). The install exposes the `citrate` console script.
 
@@ -66,24 +79,58 @@ This is a library plus a CLI. Install it into your environment, then either impo
 the CLI:
 
 ```bash
-pip install citrate-labs-sdk        # from PyPI (published as citrate-labs-sdk)
-citrate --help                      # subcommands: contract, wallet, entitlement, gateway
+citrate --help
+citrate doctor --rpc-url https://rpc.citrate.ai
 ```
 
-30-second Quickstart (against the public testnet, chain 40204):
+### Read the public network
+
 ```python
-import os
 from citrate_sdk import CitrateClient
 
-client = CitrateClient(
-    rpc_url="https://rpc.citrate.ai",             # testnet default (chain 40204)
-    private_key=os.getenv("CITRATE_PRIVATE_KEY"), # optional; required to sign
-)
-print("chain id:", client.get_chain_id())          # 40204
+client = CitrateClient(rpc_url="https://rpc.citrate.ai")
+print(client.network_report())
+for model in client.list_models(limit=5):
+    print(model["id"], model["name"])
 ```
+
+`doctor` and `network_report()` cross-check chain ID, genesis and `citrate_nodeIdentity`.
+They report the node revision, sync state and configured account contracts. Verify deployed
+code separately. The SDK refuses legacy direct transactions on TOK1B with
+`PQ_ACCOUNT_REQUIRED` before uploading artifacts, signing or sending. Use Core for approved
+PQAccount operations. This release does not create member wallets or send UserOperations.
+
+### Verify a first-party Identity session
+
+Supply the trusted public pin from the app's deployment configuration. Use `kid:publicKey`
+with the ML-DSA-65 public key encoded as unpadded base64url. During rotation, provide two
+comma-separated pins with distinct key IDs. Never derive the pin from the token or JWKS.
+First-party login, refresh and direct SIWE grants require both RS256 and ML-DSA-65 signatures.
+Install the locked `cryptography` build with ML-DSA support. Missing support or a missing
+signature fails closed. Third-party OIDC keeps RS256 unless the application supplies a pin.
+
+```python
+from citrate_sdk.identity import IdentityClient
+from citrate_sdk.memory import MemoryClient
+
+# Keep the nonce and PKCE verifier from this session's authorization request.
+client = IdentityClient(client_id, redirect_uri, pq_pin=trusted_pin)
+tokens = client.exchange_code(code, verifier, nonce)
+binding = client.pq_account(tokens.access_token)
+status = client.starter_salt_status(tokens.access_token)
+memory = MemoryClient(trusted_https_origin, tokens=tokens)
+```
+
+The account and starter SALT methods are read-only and require a permitted wallet client.
+A binding describes Identity's records. It does not authorize signing. A pending claim is
+unsettled. For authenticated memory routes, pass the whole `TokenSet` so the ID token and
+`X-Citrate-PQ-Sig` stay paired. Replace the pair together after refresh.
+
+### Gateway
 
 Call the inference gateway (OpenAI-compatible; needs a `cgk_` key):
 ```python
+import os
 from citrate_sdk.gateway import GatewayClient
 
 gw = GatewayClient(api_key=os.environ["CITRATE_GATEWAY_API_KEY"])
@@ -92,9 +139,6 @@ print(gw.chat_completions(
     messages=[{"role": "user", "content": "Say hi from Citrate"}],
 ))
 ```
-Runnable examples live in `examples/` (`basic_usage.py`, `encrypted_inference.py`,
-`marketplace_demo.py`). Verify it's up: `get_chain_id()` returning `40204` confirms the RPC.
-
 `deploy_model` never places key shares in deployment metadata; its key-share check on
 caller-supplied metadata is a safety net against accidental inclusion, not a guarantee
 against deliberately re-encoded data.
@@ -103,38 +147,20 @@ against deliberately re-encoded data.
 > transactions would go out in cleartext). Loopback `http://` is always allowed; pass
 > `allow_insecure_http=True` for a trusted TLS-less internal host.
 
-## Connect it locally  ← the differentiator
-Point the SDK at a local Citrate stack on one machine instead of the public testnet.
+## Connect locally
 
-1. **Local chain** — run a Citrate devnet node (chain 40204) from
-   [citrate-chain](https://github.com/CitrateNetwork/citrate-chain) and deploy its contract
-   book. It exposes JSON-RPC on `http://localhost:8545`.
-2. **Point the SDK at it** (loopback needs no opt-in):
-   ```python
-   from citrate_sdk import CitrateClient
-   client = CitrateClient(
-       rpc_url="http://localhost:8545",
-       private_key="0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80",  # anvil acct #0
-       expected_genesis_hash=None,  # a local devnet is not the TOK1B genesis
-   )
-   assert client.get_chain_id() == 40204
-   ```
-   The client refuses to sign if the RPC's `eth_chainId` does not match the expected 40204;
-   pass `chain_id=` to override for a custom local chain. A local devnet has its own genesis,
-   so also pass `expected_genesis_hash=None` (or your devnet's block-0 hash) when it uses
-   chain id 40204.
-3. **Local inference gateway** (optional) — run
-   [citrate-inference-gateway](https://github.com/CitrateNetwork/citrate-inference-gateway)
-   and point the gateway client at it:
-   ```python
-   gw = GatewayClient(api_key="cgk_...", base_url="http://localhost:8080")
-   ```
-4. **End-to-end check** — run the basic example against your local node. It signs with
-   the key in `CITRATE_PRIVATE_KEY` (a funded devnet account) and exits without one; it
-   never generates or prints a private key:
-   ```bash
-   CITRATE_RPC_URL=http://localhost:8545 python examples/basic_usage.py
-   ```
+Use an isolated development node with its own chain ID for the legacy direct-send examples.
+`examples/basic_usage.py`, `encrypted_inference.py` and `marketplace_demo.py` expect a devnet
+with chain ID 31337, compatible precompiles, and funded development keys. Do not use member
+keys. For a separate legacy network reusing chain ID 40204, explicitly configure its trusted
+block-zero hash and contract addresses. `expected_genesis_hash=None` disables writes on 40204.
+
+```python
+from citrate_sdk import CitrateClient
+
+local = CitrateClient(rpc_url="http://localhost:8545", chain_id=31337)
+print(local.get_chain_id())
+```
 
 For the full multi-repo bring-up (chain → identity → bundler → gateway → SDKs), see the
 LOCAL_STACK guide at <https://docs.citrate.ai>.
@@ -148,9 +174,7 @@ solc standard JSON input. Only the sources the contract's metadata lists are sen
 hardhat-verify do.
 
 ```python
-import os
-
-from citrate_sdk import CitrateClient, deploy_and_verify, load_build_info, verify_contract
+from citrate_sdk import load_build_info, verify_contract
 
 # forge: `forge build --build-info` writes out/build-info/<id>.json with the compiler input.
 build_info, _ = load_build_info("out/build-info/<id>.json")
@@ -166,16 +190,9 @@ print(result.status)  # "verified" or "already_verified"
 # hardhat: pass the contract artifact; load_build_info follows its .dbg.json.
 bi, contract = load_build_info("artifacts/contracts/MyContract.sol/MyContract.json")
 verify_contract(chain_id=40204, address="0xYourContractAddress", build_info=bi, contract=contract)
-
-# Deploy from the build-info with the client's key (same genesis/chain-id checks as every
-# transaction), then verify with the creation transaction hash.
-client = CitrateClient(rpc_url="https://rpc.citrate.ai", private_key=os.environ["CITRATE_PRIVATE_KEY"])
-deployed = deploy_and_verify(
-    client=client, chain_id=40204, build_info=build_info,
-    contract="src/MyContract.sol:MyContract", args=[7, "hello"],
-)
-print(deployed.address, deployed.tx_hash, deployed.verification.status)
 ```
+
+`deploy_and_verify` with a local signer is restricted to compatible development or legacy networks.
 
 Keywords:
 - `chain_id`: optional. When given, it is sent as Etherscan v2 `chainid` on the submission and on
@@ -225,7 +242,7 @@ forge and hardhat can verify against the same API directly. Two details matter o
 | Env var | Default | Purpose |
 |---------|---------|---------|
 | `CITRATE_RPC_URL` | `http://localhost:8545` | chain JSON-RPC endpoint |
-| `CITRATE_PRIVATE_KEY` | — | signer key (examples generate an ephemeral one if unset) |
+| `CITRATE_PRIVATE_KEY` | — | funded development signer used only by legacy examples |
 | `CITRATE_GATEWAY_API_KEY` | — | `cgk_` bearer key for the inference gateway |
 
 `CitrateClient(rpc_url, private_key=None, timeout=..., allow_insecure_http=False, chain_id=None,

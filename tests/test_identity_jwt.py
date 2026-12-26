@@ -16,7 +16,7 @@ from citrate_sdk.identity.pkce import (
 )
 
 ISSUER = "https://auth.citrate.ai"
-AUD = "citrate-core"
+AUD = "third-party-oidc-test"
 KID = "kid-1"
 
 _key = rsa.generate_private_key(public_exponent=65537, key_size=2048)

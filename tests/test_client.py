@@ -130,7 +130,8 @@ class TestCitrateClient:
             model_path = f.name
 
         try:
-            client = CitrateClient(self.mock_rpc_url, self.mock_private_key)
+            mock_rpc.return_value = hex(31337)
+            client = CitrateClient(self.mock_rpc_url, self.mock_private_key, chain_id=31337)
             config = ModelConfig(
                 name="Test Model",
                 model_type=ModelType.CUSTOM,
@@ -174,7 +175,8 @@ class TestCitrateClient:
         mock_wait.return_value = {"status": "0x1", "gasUsed": "0x1234"}
         mock_extract.return_value = {"prediction": "cat", "confidence": 0.95}
 
-        client = CitrateClient(self.mock_rpc_url, self.mock_private_key)
+        mock_rpc.return_value = hex(31337)
+        client = CitrateClient(self.mock_rpc_url, self.mock_private_key, chain_id=31337)
 
         result = client.inference(
             model_id="model_123",

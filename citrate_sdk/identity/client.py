@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,7 @@ from eth_utils import to_checksum_address
 from .._generated import contract as _contract
 from .._url_security import enforce_transport_security
 from ..entitlements import CapabilitySet, normalize_tier, resolve_capabilities
+from ._dual import FIRST_PARTY_AUDIENCES
 from .jwt import verify_id_token
 from .pkce import Pkce, create_pkce
 
@@ -37,7 +39,7 @@ class IdentityError(Exception):
 
 
 def _default_transport(method: str, url: str, headers: dict[str, str], body: str | None) -> tuple[int, Any]:
-    resp = requests.request(method, url, headers=headers, data=body, timeout=30)
+    resp = requests.request(method, url, headers=headers, data=body, timeout=30, allow_redirects=False)
     parsed: Any = {}
     if resp.status_code != 204 and resp.text:
         try:
@@ -107,10 +109,11 @@ def build_siwe_message(
 
 @dataclass
 class TokenSet:
-    id_token: str
-    access_token: str
-    refresh_token: str | None
-    claims: dict[str, Any]
+    id_token: str = field(repr=False)
+    access_token: str = field(repr=False)
+    refresh_token: str | None = field(repr=False)
+    claims: dict[str, Any] = field(repr=False)
+    citrate_pq_sig: str | None = field(default=None, repr=False)
 
 
 @dataclass
@@ -137,6 +140,8 @@ class IdentityClient:
     # Localhost http:// stays silent; set True to silence the warning for a remote
     # http endpoint you genuinely intend to use.
     allow_insecure_http: bool = False
+    # The consuming application sets this from trusted configuration, never discovery.
+    pq_pin: str | None = field(default=None, repr=False)
     _discovery: dict[str, Any] | None = field(default=None, init=False, repr=False)
     _jwks: list[dict[str, Any]] | None = field(default=None, init=False, repr=False)
 
@@ -198,12 +203,17 @@ class IdentityClient:
         base = (self._discovery or {}).get("authorization_endpoint") or (self._id["issuer"] + "/auth")
         return base + "?" + urlencode(params), pk
 
-    def _finish_tokens(self, tok: dict[str, Any], nonce: str | None = None) -> TokenSet:
+    def _verify_grant(self, tok: dict[str, Any], nonce: str | None = None) -> tuple[dict[str, Any], str | None]:
         claims = verify_id_token(
-            tok["id_token"], issuer=self._id["issuer"], audience=self.client_id,
-            jwks=self._get_jwks(), nonce=nonce,
+            tok.get("id_token", ""), issuer=self._id["issuer"], audience=self.client_id,
+            jwks=self._get_jwks(), nonce=nonce, pq_pin=self.pq_pin, citrate_pq_sig=tok.get("citrate_pq_sig"),
         )
-        return TokenSet(tok["id_token"], tok["access_token"], tok.get("refresh_token"), claims)
+        dual = self.pq_pin is not None or self.client_id in FIRST_PARTY_AUDIENCES
+        return claims, tok["citrate_pq_sig"] if dual else None
+
+    def _finish_tokens(self, tok: dict[str, Any], nonce: str | None = None) -> TokenSet:
+        claims, signature = self._verify_grant(tok, nonce)
+        return TokenSet(tok["id_token"], tok["access_token"], tok.get("refresh_token"), claims, signature)
 
     def exchange_code(self, code: str, code_verifier: str, nonce: str) -> TokenSet:
         """Exchange an authorization code for tokens and verify the ID token.
@@ -286,10 +296,12 @@ class IdentityClient:
         if isinstance(body.get("redirectTo"), str):
             return {"kind": "redirect", "address": address, "method": method, "redirect_to": body["redirectTo"]}
         if isinstance(body.get("id_token"), str):
-            claims = verify_id_token(body["id_token"], issuer=self._id["issuer"], audience=self.client_id,
-                                     jwks=self._get_jwks())
-            return {"kind": "token", "address": address, "method": method, "id_token": body["id_token"],
-                    "claims": claims}
+            claims, detached = self._verify_grant(body)
+            result = {"kind": "token", "address": address, "method": method, "id_token": body["id_token"],
+                      "claims": claims}
+            if detached is not None:
+                result["citrate_pq_sig"] = detached
+            return result
         raise IdentityError("siwe_verify: authority response has neither redirectTo nor id_token")
 
     def user_info(self, access_token: str) -> UserInfo:
@@ -314,12 +326,63 @@ class IdentityClient:
             raw=raw,
         )
 
+    def _member_view(self, path: str, access_token: str) -> dict[str, Any]:
+        if not access_token or not access_token.strip():
+            raise IdentityError("member read requires an access token")
+        body = self._get_json(self._id["issuer"] + path, bearer=access_token)
+        if not isinstance(body, dict):
+            raise IdentityError("invalid member response")
+        return body
+
+    def pq_account(self, access_token: str) -> dict[str, Any]:
+        """Read Identity's /aa/pq-account binding. This is a view, never signing authority."""
+        view = self._member_view("/aa/pq-account", access_token)
+        if (type(view.get("chainId")) is not int or view["chainId"] != _contract.chain_id()
+                or str(view.get("factory")).lower() != _contract.aa_stack()["PQAccountFactory"].lower()
+                or not isinstance(view.get("deployed"), bool)
+                or not re.fullmatch(r"0x[a-fA-F0-9]{40}", str(view.get("account")))
+                or not re.fullmatch(r"0x[a-fA-F0-9]{64}", str(view.get("configHash")))
+                or not re.fullmatch(r"0x(?:[a-fA-F0-9]{2}){4,}", str(view.get("factoryData")))
+                or not isinstance(view.get("warnings"), list)
+                or not all(isinstance(item, str) for item in view["warnings"])):
+            raise IdentityError("invalid PQ account binding or wrong network")
+        return view
+
+    def starter_salt_status(self, access_token: str) -> dict[str, Any]:
+        """Read Identity's /faucet/starter view. GET never initiates or retries a claim."""
+        view = self._member_view("/faucet/starter", access_token)
+        states = ("eligible", "not_verified", "no_account", "account_not_active", "not_member",
+                  "pending", "sent", "refused", "paused", "empty")
+        amount = view.get("amountWei")
+        if (view.get("state") not in states or not isinstance(amount, str)
+                or not re.fullmatch(r"[1-9][0-9]{0,38}", amount)
+                or view.get("period") not in (None, "once", "daily")
+                or (view["state"] == "sent" and not view.get("txHash"))):
+            raise IdentityError("invalid starter SALT status")
+        for name, size in (("account", 40), ("txHash", 64), ("userOpHash", 64)):
+            if name in view and not re.fullmatch(rf"0x[a-fA-F0-9]{{{size}}}", str(view[name])):
+                raise IdentityError(f"invalid starter SALT {name}")
+        if "nextEligibleAt" in view:
+            value = view["nextEligibleAt"]
+            try:
+                if (not isinstance(value, str)
+                        or datetime.fromisoformat(value.replace("Z", "+00:00")).tzinfo is None):
+                    raise ValueError
+            except ValueError as exc:
+                raise IdentityError("invalid starter SALT nextEligibleAt") from exc
+        return view
+
     def request_deploy_permit(self, user_id: str, init_data: str, expires_at: int, access_token: str) -> dict[str, Any]:
         """Request a factory deploy permit for the embedded wallet (authenticated).
 
         POST /aa/enroll-validator — the authority signs with its identity-signer; the SDK never
         signs. The returned permit is included in the CitrateWalletFactory.deployFor call.
         """
+        warnings.warn(
+            "request_deploy_permit is for legacy Kernel wallets only. "
+            "Read TOK1B bindings with pq_account and use Core for enrollment.",
+            DeprecationWarning, stacklevel=2,
+        )
         return cast("dict[str, Any]", self._post(
             self._id["issuer"] + "/aa/enroll-validator",
             {"authorization": "Bearer " + access_token, "content-type": "application/json"},
