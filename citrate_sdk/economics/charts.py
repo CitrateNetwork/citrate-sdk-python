@@ -41,7 +41,7 @@ def _require_matplotlib() -> None:
 
 def _epochs_to_years(epochs: np.ndarray) -> np.ndarray:
     """Convert epoch indices to fractional years."""
-    return epochs / P.EPOCHS_PER_YEAR
+    return np.asarray(epochs / P.EPOCHS_PER_YEAR)
 
 
 def _setup_figure(
