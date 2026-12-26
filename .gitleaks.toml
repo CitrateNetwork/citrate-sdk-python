@@ -1,4 +1,4 @@
-# gitleaks config: the default ruleset plus ONE narrow value allowlist.
+# gitleaks config: the default ruleset plus narrow public-value exceptions.
 # Address books list public contract addresses under names such as
 # "ModelAccessControl", which the default generic-api-key rule misreads as a
 # credential. A value that is exactly an EVM address (0x + 40 hex) is public
@@ -11,3 +11,13 @@ useDefault = true
 description = "Public EVM addresses (0x + 40 hex) are not secrets"
 regexTarget = "secret"
 regexes = ['''^0x[0-9a-fA-F]{40}$''']
+
+# Exact expired golden-subject vector from citrate-pqc@37b956ce, golden/jws-dual-v1.json.
+# Require all three conditions. Changing even one token character must fail the scan.
+[[allowlists]]
+description = "Citrate public dual JWS interoperability vector, exp 1765242000"
+targetRules = ["jwt"]
+condition = "AND"
+paths = ['''^tests/fixtures/jws-dual-v1[.]json$''']
+regexTarget = "secret"
+regexes = ['''^eyJhbGciOiJSUzI1NiIsImtpZCI6ImNpdHJhdGUtZ29sZGVuLXJzYS12MSIsInR5cCI6IkpXVCJ9[.]eyJpc3MiOiJodHRwczovL2F1dGguY2l0cmF0ZS5haSIsInN1YiI6ImdvbGRlbi1zdWJqZWN0IiwiYXVkIjoiY2l0cmF0ZS1jb3JlIiwiaWF0IjoxNzY1MjM4NDAwLCJleHAiOjE3NjUyNDIwMDAsIm5vbmNlIjoiZ29sZGVuLW5vbmNlIn0[.]YXGFAKs-csMESMdXtL2zseEi_94q2lVqj3bXKr8JQ6UBtVEcTR-LLOgPIC85EOgQwMXr2nxMty9dpy77fLi1R_cxyku4nkODK2cypgElWbIz1ut9yCclPHIjh2jVWv5FMFx4RZnaQVM4Z87lDiU1fjzqnnPH5jvNuAoF-irch2n4AVBdfFgd2zfW-HZv7AJB7t7HWzrrTqwE9YI5nIb8oTMfHhjzDLPB5h-Lbc4XOsoY11e7bMH3y0unD_JaGqLem9s2qXVCH8XgAfFtAYgY9SFiCbS8P_mLSsXXzTHUlO-I91K0OpXThHFSmuD7s3edZphc40iP-rxw-JC6dfT_ZnlKMFWDEqRSqu7j_P052ANBCwHiXEWm7IyUtDOfI2vC1Gu-QgjST22gx83a19p_4NOv9g-j7d0t2QV27vgmcfMewTr4Fe2B1_4gEh_HgMcl54OTi0hVO7DB5ZVxtgTsv4MglQyVWZxhjgKX00616BLM6YNDqAHsWE1SJUWyeWOA$''']
