@@ -1,0 +1,106 @@
+name: SDK chart and reference acceptance
+
+on:
+  push:
+    branches: [codex/rm23-sdk-acceptance]
+
+permissions:
+  contents: read
+
+env:
+  SDK_REF: bae06e2a9ddc8b29a8029ec91b5dced48a7a57fc
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  charts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: bae06e2a9ddc8b29a8029ec91b5dced48a7a57fc
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Verify SDK revision and locked test inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SDK_REF"
+          grep -Fx 'version = "0.10.0rc1"' pyproject.toml
+          python -m pip install 'uv==0.12.19'
+          uv sync --frozen --extra dev --python 3.11
+          .venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('matplotlib') is None"
+      - name: Verify the no-renderer boundary
+        run: uv run --no-sync pytest -q -rs tests/test_economics_charts.py
+      - name: Add the previous reviewed renderer versions to the temporary test environment
+        run: |
+          set -euo pipefail
+          uv pip install --python .venv/bin/python --only-binary=:all: --no-deps \
+            'matplotlib==3.11.2' 'pillow==13.0.0' 'contourpy==1.3.3' 'cycler==0.12.1' \
+            'fonttools==4.66.0' 'kiwisolver==1.5.1' 'pyparsing==3.3.3' \
+            'python-dateutil==2.9.0.post0' 'six==1.17.0'
+          uv pip check --python .venv/bin/python
+      - name: Render and validate eight distinct PNGs from synthetic histories
+        env:
+          MPLCONFIGDIR: ${{ runner.temp }}/mplconfig
+        run: |
+          set -euo pipefail
+          .venv/bin/python -c "import matplotlib, PIL, numpy; print(f'matplotlib={matplotlib.__version__} pillow={PIL.__version__} numpy={numpy.__version__}'); assert matplotlib.__version__ == '3.11.2' and PIL.__version__ == '13.0.0'"
+          uv run --no-sync pytest -q -rs tests/test_economics_charts.py
+          git diff --exit-code -- pyproject.toml uv.lock citrate_sdk
+
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: bae06e2a9ddc8b29a8029ec91b5dced48a7a57fc
+          path: citrate-sdk-python
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: CitrateNetwork/citrate-sdk-js
+          ref: 1379995538f19750e80c0951b3f0576bd3822019
+          path: citrate-sdk-js
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: CitrateNetwork/citrate-docs
+          ref: 1afc79e68016d695baa23012bf4c1d39c6956a8d
+          path: citrate-docs
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Verify three exact sources and install the base SDK
+        run: |
+          set -euo pipefail
+          test "$(git -C citrate-sdk-python rev-parse HEAD)" = "$SDK_REF"
+          test "$(git -C citrate-sdk-js rev-parse HEAD)" = 1379995538f19750e80c0951b3f0576bd3822019
+          test "$(git -C citrate-docs rev-parse HEAD)" = 1afc79e68016d695baa23012bf4c1d39c6956a8d
+          python -m pip install 'uv==0.12.19'
+          cd citrate-sdk-python
+          uv sync --frozen --python 3.11
+          printf '%s\n' "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Regenerate the Atlas SDK reference from public siblings
+        working-directory: citrate-docs
+        run: |
+          set -euo pipefail
+          node scripts/gen-api-refs.mjs
+          ref=content/sdks/_generated/api-reference.md
+          grep -F 'citrate-sdk-python@bae06e2' "$ref"
+          grep -F 'citrate-sdk-js@1379995' "$ref"
+          grep -E '^usage: citrate .*doctor' "$ref" >/dev/null
+          git diff --exit-code -- "$ref"
+          sha256sum "$ref"
+      - name: Run the SDK reference tests
+        working-directory: citrate-docs
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npm exec --offline -- vitest run test/sdk-reference.test.ts
