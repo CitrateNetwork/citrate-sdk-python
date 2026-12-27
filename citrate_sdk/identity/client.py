@@ -25,6 +25,7 @@ from eth_utils import to_checksum_address
 from .._generated import contract as _contract
 from .._url_security import enforce_transport_security
 from ..entitlements import CapabilitySet, normalize_tier, resolve_capabilities
+from ..errors import NotOnThisNetworkError
 from ._dual import FIRST_PARTY_AUDIENCES
 from .jwt import verify_id_token
 from .pkce import Pkce, create_pkce
@@ -381,11 +382,19 @@ class IdentityClient:
         return view
 
     def request_deploy_permit(self, user_id: str, init_data: str, expires_at: int, access_token: str) -> dict[str, Any]:
-        """Request a factory deploy permit for the embedded wallet (authenticated).
+        """Request a legacy Kernel permit. TOK1B raises NotOnThisNetworkError before HTTP.
 
         POST /aa/enroll-validator — the authority signs with its identity-signer; the SDK never
         signs. The returned permit is included in the CitrateWalletFactory.deployFor call.
         """
+        # Identity retires enrollment even if the PQ book retains legacy addresses for reads.
+        book = _contract.federation_contract()
+        if (book["schemaVersion"] != 1 or book["chain"].get("bookKind") == "tok1b"
+                or not all(re.fullmatch(r"0x[a-fA-F0-9]{40}", str(book["aaStack"].get(name)))
+                           for name in ("CitrateWalletFactory", "CitrateWallet"))):
+            raise NotOnThisNetworkError(
+                "Kernel enrollment is unavailable on this network. Use Core for PQAccount enrollment."
+            )
         warnings.warn(
             "request_deploy_permit is for legacy Kernel wallets only. "
             "Read TOK1B bindings with pq_account and use Core for enrollment.",

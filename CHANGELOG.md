@@ -41,7 +41,8 @@ All notable changes to `citrate-labs-sdk` are documented here. This project adhe
   The built-in Identity and Memory HTTP transports reject redirects.
 - Read the member binding with `pq_account` and the faucet state with `starter_salt_status`.
   Both require an authorized access token. `request_deploy_permit` is deprecated and applies
-  only to legacy Kernel wallets. Use Core for PQAccount enrollment.
+  only to legacy Kernel wallets. On TOK1B it now raises `NotOnThisNetworkError` before
+  contacting Identity. Use Core for PQAccount enrollment.
 
 ### Changed
 

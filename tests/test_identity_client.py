@@ -4,12 +4,15 @@ from __future__ import annotations
 import base64
 import json
 import time
+from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from citrate_sdk._generated import contract
+from citrate_sdk.errors import NotOnThisNetworkError
 from citrate_sdk.identity.client import IdentityClient
 
 ID = contract.identity()
@@ -64,8 +67,6 @@ def _make_transport(userinfo_body):
             return 200, {"id_token": _id_token(), "access_token": "at-1", "refresh_token": "rt-1"}
         if url == DISCOVERY["userinfo_endpoint"]:
             return 200, userinfo_body
-        if url == ID["issuer"] + "/aa/enroll-validator":
-            return 200, {"digest": "0xd1", "signature": "0x51", "factory": "f"}
         return 404, {}
     return transport
 
@@ -113,7 +114,6 @@ def test_exchange_code_requires_nonce():
     """SPY-B-010 tripwire: without a nonce the ID token is never bound to the
     authorization request, so exchange_code must refuse rather than silently
     skip the nonce check."""
-    import pytest
     c = IdentityClient(client_id=CLIENT_ID, redirect_uri="x", transport=_make_transport({}))
     with pytest.raises(Exception) as ei:
         c.exchange_code(code="abc", code_verifier="v" * 43, nonce="")
@@ -122,7 +122,6 @@ def test_exchange_code_requires_nonce():
 
 def test_exchange_code_rejects_nonce_mismatch():
     """A token whose nonce does not match the one from authorize_url is rejected."""
-    import pytest
     c = IdentityClient(client_id=CLIENT_ID, redirect_uri="x", transport=_make_transport({}))
     with pytest.raises(Exception):
         c.exchange_code(code="abc", code_verifier="v" * 43, nonce="a-different-nonce")
@@ -160,8 +159,41 @@ def test_userinfo_confidential_tier_grants_confidential_docs():
     assert info.capabilities.confidential_docs is True
 
 
-def test_request_deploy_permit():
-    c = IdentityClient(client_id=CLIENT_ID, redirect_uri="x", transport=_make_transport({}))
-    permit = c.request_deploy_permit("0x" + "42" * 32, "0xabcd", 1780000000, "at-1")
+@pytest.mark.parametrize("aliases", [False, True])
+def test_request_deploy_permit_refuses_tok1b_before_transport(aliases, request):
+    if aliases:
+        request.getfixturevalue("book_with_wallet")
+    transport = Mock(side_effect=_make_transport({}))
+    c = IdentityClient(client_id=CLIENT_ID, redirect_uri="x", transport=transport)
+    with pytest.raises(NotOnThisNetworkError):
+        c.request_deploy_permit("0x" + "42" * 32, "0xabcd", 1780000000, "at-1")
+    transport.assert_not_called()
+
+
+@pytest.fixture
+def legacy_book(book_with_wallet):
+    book_with_wallet["schemaVersion"] = 1
+    book_with_wallet["chain"]["genesisHash"] = "0xcf68634502b4fca1e977ac8dd35aa006bb40c04208d5cd55f1c2b508bba96631"
+    book_with_wallet["chain"].pop("bookKind")
+    book_with_wallet["identity"]["issuer"] = "https://legacy.example"
+    return book_with_wallet
+
+
+@pytest.mark.parametrize("missing", ["CitrateWalletFactory", "CitrateWallet"])
+def test_request_deploy_permit_refuses_incomplete_legacy_book(legacy_book, missing):
+    del legacy_book["aaStack"][missing]
+    transport = Mock(side_effect=_make_transport({}))
+    c = IdentityClient(client_id=CLIENT_ID, redirect_uri="x", transport=transport)
+    with pytest.raises(NotOnThisNetworkError):
+        c.request_deploy_permit("0x" + "42" * 32, "0xabcd", 1780000000, "at-1")
+    transport.assert_not_called()
+
+
+def test_request_deploy_permit_with_legacy_book(legacy_book):
+    transport = Mock(return_value=(200, {"digest": "0xd1", "signature": "0x51"}))
+    c = IdentityClient(client_id=CLIENT_ID, redirect_uri="x", transport=transport)
+    with pytest.warns(DeprecationWarning, match="legacy Kernel"):
+        permit = c.request_deploy_permit("0x" + "42" * 32, "0xabcd", 1780000000, "at-1")
+    assert transport.call_args.args[:2] == ("POST", "https://legacy.example/aa/enroll-validator")
     assert permit["digest"] == "0xd1"
     assert permit["signature"] == "0x51"

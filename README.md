@@ -146,7 +146,10 @@ memory = MemoryClient(trusted_https_origin, tokens=tokens)
 
 The account and starter SALT methods are read-only and require a permitted wallet client.
 A binding describes Identity's records. It does not authorize signing. A pending claim is
-unsettled. For authenticated memory routes, pass the whole `TokenSet` so the ID token and
+unsettled. On TOK1B the deprecated `IdentityClient.request_deploy_permit` raises
+`NotOnThisNetworkError` before sending any request to Identity. Use Core for PQAccount enrollment.
+
+For authenticated memory routes, pass the whole `TokenSet` so the ID token and
 `X-Citrate-PQ-Sig` stay paired. Replace the pair together after refresh.
 
 ### Gateway
