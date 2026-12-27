@@ -4,7 +4,8 @@ Fixes the previously-declared-but-missing `citrate_sdk.cli:main` entry point. Ev
 reads the vendored federation contract artifact (DEVX-S0), so addresses/endpoints are never
 hand-typed.
 
-    citrate contract [--section all|chain|aa|identity|gateway|entitlements]
+    citrate doctor [--rpc-url URL]
+    citrate contract [--section all|chain|aa|contracts|precompiles|provenance|identity|gateway|entitlements]
     citrate wallet predict (--user-id 0x… | --uuid <uuid>) [--verify]
     citrate entitlement capabilities --tier <tier>
     citrate entitlement normalize --tier <value>
@@ -21,7 +22,8 @@ import sys
 
 from . import entitlements
 from ._generated import contract
-from .errors import NotOnThisNetworkError
+from .client import CitrateClient
+from .errors import CitrateError, NotOnThisNetworkError
 from .gateway import GatewayClient, GatewayError
 from .identity import wallet
 
@@ -30,21 +32,29 @@ def _print(obj: object) -> None:
     print(json.dumps(obj, indent=2, default=lambda o: getattr(o, "__dict__", str(o))))
 
 
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    try:
+        _print(CitrateClient(rpc_url=args.rpc_url).network_report())
+    except (CitrateError, TypeError, ValueError):
+        # Transport errors can contain the URL, including provider credentials.
+        print("error: cannot verify RPC identity against the current chain and genesis", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _cmd_contract(args: argparse.Namespace) -> int:
     fc = contract.federation_contract()
     section = args.section
-    if section == "all":
-        _print({k: fc[k] for k in ("chain", "aaStack", "membership", "identity", "entitlements", "gateway")})
-    elif section == "chain":
-        _print(fc["chain"])
-    elif section == "aa":
-        _print({"aaStack": fc["aaStack"], "membership": fc["membership"]})
-    elif section == "identity":
-        _print(fc["identity"])
-    elif section == "gateway":
-        _print(fc["gateway"])
-    elif section == "entitlements":
-        _print(fc["entitlements"])
+    try:
+        if section == "all":
+            _print(fc)
+        elif section == "aa":
+            _print({"aaStack": fc["aaStack"], "membership": fc["membership"]})
+        else:
+            _print(fc[section])
+    except KeyError as error:
+        print(f"error: missing federation contract section {error}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -122,9 +132,17 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="citrate", description="Citrate SDK command line")
     sub = p.add_subparsers(dest="cmd")
 
-    pc = sub.add_parser("contract", help="Print the federation contract table")
-    pc.add_argument("--section", default="all",
-                    choices=["all", "chain", "aa", "identity", "gateway", "entitlements"])
+    doctor = sub.add_parser("doctor", help="Check RPC chain, genesis and node identity")
+    doctor.add_argument("--rpc-url", default=contract.rpc_url(), help="Node URL without credentials")
+    doctor.set_defaults(func=_cmd_doctor)
+
+    pc = sub.add_parser("contract", help="Print the vendored federation contract as JSON")
+    pc.add_argument(
+        "--section", default="all",
+        choices=["all", "chain", "aa", "contracts", "precompiles", "provenance",
+                 "identity", "gateway", "entitlements"],
+        help='"all" prints the full artifact. "aa" includes the account stack and membership.',
+    )
     pc.set_defaults(func=_cmd_contract)
 
     pw = sub.add_parser("wallet", help="Embedded smart-account wallet helpers")

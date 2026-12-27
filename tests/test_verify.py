@@ -672,7 +672,7 @@ def test_deploy_refuses_bad_inputs_before_sending() -> None:
 
 
 def test_client_deploy_contract_needs_a_key_and_hex() -> None:
-    c = CitrateClient(rpc_url="http://127.0.0.1:1", expected_genesis_hash=None)
+    c = CitrateClient(rpc_url="http://127.0.0.1:1", chain_id=31337)
     with pytest.raises(CitrateError, match="Private key"):
         c.deploy_contract("0x6080")
     with pytest.raises(CitrateError, match="hex"):
@@ -689,7 +689,7 @@ class FakeRpc:
     def __call__(self, method: str, params: list[Any] | None = None) -> Any:
         self.calls.append((method, list(params or [])))
         answers: dict[str, Any] = {
-            "eth_chainId": hex(40204),
+            "eth_chainId": hex(31337),
             "eth_getTransactionCount": "0x0",
             "eth_estimateGas": "0x5208",
             "eth_sendRawTransaction": TX,
@@ -699,7 +699,7 @@ class FakeRpc:
 
 
 def keyed_client(rpc: FakeRpc, monkeypatch: pytest.MonkeyPatch) -> CitrateClient:
-    c = CitrateClient(rpc_url="http://127.0.0.1:1", private_key="0x" + "11" * 32, expected_genesis_hash=None)
+    c = CitrateClient(rpc_url="http://127.0.0.1:1", private_key="0x" + "11" * 32, chain_id=31337)
     monkeypatch.setattr(c, "_rpc_call", rpc)
     return c
 

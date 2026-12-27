@@ -19,7 +19,8 @@ from citrate_sdk.crypto import KeyManager
 def main() -> None:
     """Run marketplace demo"""
 
-    # Configuration
+    # Legacy direct transaction demo for a local devnet. TOK1B requires PQAccount approval.
+    dev_chain_id = 31337
     RPC_URL = os.getenv("CITRATE_RPC_URL", "http://localhost:8545")
 
     # SPY-B-011: source keys from the environment rather than constructing a
@@ -38,12 +39,12 @@ def main() -> None:
     print("Creating marketplace participants...")
 
     # Model seller
-    seller = CitrateClient(rpc_url=RPC_URL, private_key=SELLER_KEY)
+    seller = CitrateClient(rpc_url=RPC_URL, chain_id=dev_chain_id, private_key=SELLER_KEY)
     assert seller.key_manager is not None  # constructed with a private key
     print(f"Seller: {seller.key_manager.get_address()}")
 
     # Model buyer
-    buyer = CitrateClient(rpc_url=RPC_URL, private_key=BUYER_KEY)
+    buyer = CitrateClient(rpc_url=RPC_URL, chain_id=dev_chain_id, private_key=BUYER_KEY)
     assert buyer.key_manager is not None  # constructed with a private key
     print(f"Buyer: {buyer.key_manager.get_address()}")
 
@@ -172,7 +173,7 @@ def main() -> None:
         buyers = []
         for i in range(3):
             sim_key = Account.create().key.hex()
-            buyer_client = CitrateClient(rpc_url=RPC_URL, private_key=sim_key)
+            buyer_client = CitrateClient(rpc_url=RPC_URL, chain_id=dev_chain_id, private_key=sim_key)
             buyers.append(buyer_client)
 
         # Simulate purchases and usage

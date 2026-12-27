@@ -33,7 +33,7 @@ from citrate_sdk.identity.client import IdentityClient, IdentityError
 from citrate_sdk.identity.jwt import IdTokenError, verify_id_token
 
 ID = contract.identity()
-CLIENT_ID = "citrate-core"
+CLIENT_ID = "third-party-oidc-test"
 KID = "kid-r2"
 ADDRESS = to_checksum_address("0x" + "ab" * 20)
 _key = rsa.generate_private_key(public_exponent=65537, key_size=2048)

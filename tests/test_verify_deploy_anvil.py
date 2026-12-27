@@ -1,7 +1,7 @@
 """deploy_and_verify through CitrateClient's real signer path on a local anvil.
 
 Skipped unless ``CITRATE_VERIFY_ANVIL_RPC`` and ``CITRATE_VERIFY_ANVIL_KEY`` are set (start
-``anvil --chain-id 40204`` and pass one of its funded dev keys; no key is stored here). The chain
+``anvil --chain-id 31337`` and pass one of its funded dev keys; no key is stored here). The chain
 is real; the explorer is a test-only recorder, since this checks what the SDK sends: the creation
 transaction on chain must be exactly the build-info's creation code plus the encoded constructor
 arguments, and the submission must name that transaction and those arguments.
@@ -67,10 +67,10 @@ def test_deploy_from_forge_build_info_on_anvil() -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         bi = json.loads(FORGE_BI.read_text(encoding="utf-8"))
-        client = CitrateClient(rpc_url=str(RPC), private_key=KEY, expected_genesis_hash=None)
+        client = CitrateClient(rpc_url=str(RPC), private_key=KEY, chain_id=31337)
         r = deploy_and_verify(
             client=client,
-            chain_id=40204,
+            chain_id=31337,
             build_info=bi,
             contract="src/Greeter.sol:Greeter",
             args=[7, "hello"],

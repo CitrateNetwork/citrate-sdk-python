@@ -97,7 +97,8 @@ def test_precompile_unknown_name_fails_loud():
 def test_inference_sends_to_canonical_precompile():
     """Behavioral: the address inference actually dispatches to is the canonical
     one from the vendored table, not a `0x0100..` literal."""
-    c = _client(private_key=_CLIENT_KEY)
+    c = _client(private_key=_CLIENT_KEY, chain_id=31337)
+    c.get_chain_id = lambda: 31337
     captured = {}
 
     def fake_send(to_address, data, value=0, gas_limit=500000):
@@ -205,7 +206,8 @@ def test_docs_do_not_overclaim_forward_secrecy():
 def test_inference_pins_response_sender():
     from citrate_sdk.crypto import KeyManager
 
-    c = _client(private_key=_CLIENT_KEY)
+    c = _client(private_key=_CLIENT_KEY, chain_id=31337)
+    c.get_chain_id = lambda: 31337
     client_pub = c.key_manager.ecdh_manager.get_public_key_uncompressed().hex()
 
     model = KeyManager("0x" + "33" * 32)

@@ -19,7 +19,7 @@ from citrate_sdk.farming import (
     TESTNET_FARMING_ABI,
     FarmingManager,
 )
-from tests._chain_rpc import chain_rpc
+from tests._chain_rpc import LEGACY_GENESIS, chain_rpc
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -54,6 +54,7 @@ class TestFarmingManager:
     def _make_manager(self, rpc_call=None):
         return FarmingManager(
             rpc_call=rpc_call or MagicMock(),
+            expected_genesis_hash=LEGACY_GENESIS,
             default_account=DEFAULT_ACCOUNT,
             contract_addresses={
                 "testnetFarmingAccounting": FAKE_FARMING_ADDR,

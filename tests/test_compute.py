@@ -19,7 +19,7 @@ from citrate_sdk.compute import (
     ComputeManager,
 )
 from citrate_sdk.errors import ConfigurationError
-from tests._chain_rpc import chain_rpc
+from tests._chain_rpc import LEGACY_GENESIS, chain_rpc
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -47,6 +47,7 @@ class TestComputeManager:
     def _make_manager(self, rpc_call=None):
         return ComputeManager(
             rpc_call=rpc_call or MagicMock(),
+            expected_genesis_hash=LEGACY_GENESIS,
             default_account=DEFAULT_ACCOUNT,
             contract_addresses={
                 "computePool": FAKE_COMPUTE_ADDR,

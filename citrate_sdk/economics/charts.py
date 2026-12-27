@@ -8,40 +8,72 @@ as PNG files at 150 DPI.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Callable, Sequence
+from importlib import import_module
+from typing import Protocol
 
 import numpy as np
-
-if TYPE_CHECKING:
-    from matplotlib.axes import Axes
-    from matplotlib.figure import Figure
-
-try:
-    import matplotlib
-
-    matplotlib.use("Agg")  # non-interactive backend for headless rendering
-    import matplotlib.pyplot as plt
-    import matplotlib.ticker as ticker
-
-    _HAS_MATPLOTLIB = True
-except ImportError:
-    _HAS_MATPLOTLIB = False
 
 from . import parameters as P
 from .simulation import SimulationResult
 
 
-def _require_matplotlib() -> None:
-    if not _HAS_MATPLOTLIB:
+# Describe only the rendering surface used here. Importing the simulation engine
+# must neither require a plotting installation nor change a host application's GUI backend.
+class _YAxis(Protocol):
+    def set_major_formatter(self, formatter: Callable[[float, int], str]) -> None: ...
+
+
+class _Axes(Protocol):
+    yaxis: _YAxis
+
+    def plot(self, x: np.ndarray, y: np.ndarray, **style: object) -> object: ...
+    def fill_between(self, x: np.ndarray, lower: np.ndarray | int, upper: np.ndarray, **style: object) -> object: ...
+    def stackplot(self, x: np.ndarray, *layers: np.ndarray, **style: object) -> object: ...
+    def axvline(self, x: float, **style: object) -> object: ...
+    def axhline(self, y: float, **style: object) -> object: ...
+    def legend(self, *args: object, **style: object) -> object: ...
+    def get_legend_handles_labels(self) -> tuple[list[object], list[str]]: ...
+    def grid(self, visible: bool, **style: object) -> None: ...
+    def set_title(self, label: str, **style: object) -> object: ...
+    def set_xlabel(self, label: str, **style: object) -> object: ...
+    def set_ylabel(self, label: str, **style: object) -> object: ...
+    def set_yscale(self, scale: str) -> None: ...
+    def twinx(self) -> _Axes: ...
+    def tick_params(self, **style: object) -> None: ...
+    def set_xticks(self, values: range) -> object: ...
+    def set_yticks(self, values: range) -> object: ...
+    def set_xticklabels(self, labels: Sequence[str]) -> object: ...
+    def set_yticklabels(self, labels: Sequence[str]) -> object: ...
+    def imshow(self, grid: np.ndarray, **style: object) -> object: ...
+    def text(self, x: int, y: int, text: str, **style: object) -> object: ...
+
+
+class _Figure(Protocol):
+    def add_subplot(self, position: int, *, sharex: _Axes | None = None) -> _Axes: ...
+    def suptitle(self, text: str, **style: object) -> object: ...
+    def colorbar(self, image: object, *, ax: _Axes, label: str) -> object: ...
+    def tight_layout(self) -> None: ...
+    def savefig(self, path: str, *, dpi: int, bbox_inches: str) -> None: ...
+    def clear(self) -> None: ...
+
+
+def _new_figure(figsize: tuple[float, float]) -> _Figure:
+    """Load the optional renderer only at a plot call, using a private headless canvas."""
+    try:
+        figure: _Figure = import_module("matplotlib.figure").Figure(figsize=figsize)
+        import_module("matplotlib.backends.backend_agg").FigureCanvasAgg(figure)
+    except ImportError as exc:
         raise ImportError(
-            "matplotlib is required for chart generation. "
-            "Install it with: pip install matplotlib"
-        )
+            "Chart generation requires matplotlib with its PNG dependencies. "
+            "Provide a compatible installation in your charting environment."
+        ) from exc
+    return figure
 
 
 def _epochs_to_years(epochs: np.ndarray) -> np.ndarray:
     """Convert epoch indices to fractional years."""
-    return epochs / P.EPOCHS_PER_YEAR
+    return np.asarray(epochs / P.EPOCHS_PER_YEAR)
 
 
 def _setup_figure(
@@ -49,9 +81,9 @@ def _setup_figure(
     xlabel: str = "Year",
     ylabel: str = "",
     figsize: tuple[float, float] = (12, 6),
-) -> tuple:
-    _require_matplotlib()
-    fig, ax = plt.subplots(figsize=figsize)
+) -> tuple[_Figure, _Axes]:
+    fig = _new_figure(figsize)
+    ax = fig.add_subplot(111)
     ax.set_title(title, fontsize=14, fontweight="bold", pad=12)
     ax.set_xlabel(xlabel, fontsize=11)
     if ylabel:
@@ -60,7 +92,7 @@ def _setup_figure(
     return fig, ax
 
 
-def _add_halving_markers(ax: Axes, max_year: float) -> None:
+def _add_halving_markers(ax: _Axes, max_year: float) -> None:
     """Add vertical lines at halving block heights."""
     halving_year = P.HALVING_INTERVAL * P.BLOCK_TIME_SECONDS / (365.25 * 86400)
     year = halving_year
@@ -77,10 +109,12 @@ def _add_halving_markers(ax: Axes, max_year: float) -> None:
         halving_num += 1
 
 
-def _save_and_close(fig: Figure, output_path: str) -> None:
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
+def _save_and_close(fig: _Figure, output_path: str) -> None:
+    try:
+        fig.tight_layout()
+        fig.savefig(output_path, dpi=150, bbox_inches="tight")
+    finally:
+        fig.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -119,7 +153,7 @@ def plot_supply_curve(result: SimulationResult, output_path: str) -> None:
     ax.plot(years, arrays["total_burned"], color="#ef4444", linewidth=2, label="Cumulative Burned")
     ax.plot(years, arrays["total_minted"], color="#3b82f6", linewidth=2, linestyle="--", label="Cumulative Minted")
 
-    ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda x, _: f"{x / 1e6:.0f}M"))
+    ax.yaxis.set_major_formatter(lambda x, _: f"{x / 1e6:.0f}M")
     _add_halving_markers(ax, years[-1])
     ax.legend(loc="upper left", fontsize=10)
     _save_and_close(fig, output_path)
@@ -211,7 +245,7 @@ def plot_fee_revenue(result: SimulationResult, output_path: str) -> None:
         label="Stakers (15%)",
     )
 
-    ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda x, _: f"{x:.1f}"))
+    ax.yaxis.set_major_formatter(lambda x, _: f"{x:.1f}")
     ax.legend(loc="upper left", fontsize=9)
     _save_and_close(fig, output_path)
 
@@ -247,7 +281,7 @@ def plot_burn_analysis(result: SimulationResult, output_path: str) -> None:
     ax2.set_ylabel("Burn %", color="#f59e0b", fontsize=11)
     ax2.tick_params(axis="y", labelcolor="#f59e0b")
 
-    ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda x, _: f"{x / 1e6:.1f}M"))
+    ax.yaxis.set_major_formatter(lambda x, _: f"{x / 1e6:.1f}M")
     _add_halving_markers(ax, years[-1])
 
     lines1, labels1 = ax.get_legend_handles_labels()
@@ -299,7 +333,7 @@ def plot_floor_price(result: SimulationResult, output_path: str) -> None:
     )
 
     ax.set_yscale("log")
-    ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda x, _: f"${x:.4f}"))
+    ax.yaxis.set_major_formatter(lambda x, _: f"${x:.4f}")
     ax.legend(loc="upper left", fontsize=10)
     _save_and_close(fig, output_path)
 
@@ -314,15 +348,9 @@ def plot_death_spiral(
     The 'death spiral' zone is where staking APY drops below opportunity cost
     AND price is below the compute floor -- validators leave, security degrades.
     """
-    fig, axes = _setup_figure(
-        "Sustainability Analysis: Low / Medium / High Adoption",
-        ylabel="",
-        figsize=(14, 8),
-    )
-
-    # Use a 2x1 subplot
-    plt.close(fig)
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(14, 10), sharex=True)
+    fig = _new_figure((14, 10))
+    ax1 = fig.add_subplot(211)
+    ax2 = fig.add_subplot(212, sharex=ax1)
     fig.suptitle(
         "Sustainability Analysis: Death Spiral Detection",
         fontsize=14,
@@ -365,7 +393,7 @@ def plot_death_spiral(
     ax2.set_ylabel("USD Price", fontsize=11)
     ax2.set_xlabel("Year", fontsize=11)
     ax2.set_yscale("log")
-    ax2.yaxis.set_major_formatter(ticker.FuncFormatter(lambda x, _: f"${x:.3f}"))
+    ax2.yaxis.set_major_formatter(lambda x, _: f"${x:.3f}")
     ax2.legend(loc="upper left", fontsize=9)
     ax2.grid(True, alpha=0.3, linestyle="--")
 
@@ -389,8 +417,6 @@ def plot_sensitivity_heatmap(
             ...
         }
     """
-    _require_matplotlib()
-
     # Extract unique x and y values
     x_vals = sorted({k[0] for k in results.keys()})
     y_vals = sorted({k[1] for k in results.keys()})
@@ -406,7 +432,8 @@ def plot_sensitivity_heatmap(
         elif hasattr(res.final, metric):
             grid[yi, xi] = getattr(res.final, metric)
 
-    fig, ax = plt.subplots(figsize=(10, 8))
+    fig = _new_figure((10, 8))
+    ax = fig.add_subplot(111)
     title_text = title or f"Sensitivity: {metric.upper()} at Year {res.total_years}"
     ax.set_title(title_text, fontsize=14, fontweight="bold", pad=12)
 
@@ -479,5 +506,5 @@ def plot_revenue_breakdown(result: SimulationResult, output_path: str) -> None:
 
     ax.stackplot(years, *layers, labels=labels, colors=colors, alpha=0.7)
     ax.legend(loc="upper left", fontsize=9, ncol=2)
-    ax.yaxis.set_major_formatter(ticker.FuncFormatter(lambda x, _: f"{x:.2f}"))
+    ax.yaxis.set_major_formatter(lambda x, _: f"{x:.2f}")
     _save_and_close(fig, output_path)

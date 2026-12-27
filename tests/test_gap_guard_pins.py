@@ -104,7 +104,7 @@ def test_list_models_of_an_empty_node_answer_is_an_empty_list(monkeypatch: pytes
 def _classroom() -> ClassroomManager:
     def rpc(method: str, params: Any) -> Any:
         if method == "eth_chainId":
-            return hex(40204)
+            return hex(31337)
         if method == "eth_sendTransaction":
             return "0xhash"
         raise AssertionError(method)
@@ -115,7 +115,7 @@ def _classroom() -> ClassroomManager:
         rpc,
         default_account="0x" + "01" * 20,
         classroom_address="0x" + "02" * 20,
-        expected_genesis_hash=None,
+        chain_id=31337,
     )
 
 

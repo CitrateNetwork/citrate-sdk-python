@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 import yaml
 from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 from packaging.version import Version
 
 if sys.version_info >= (3, 11):
@@ -661,6 +662,20 @@ def test_locked_cryptography_satisfies_the_declared_range() -> None:
     req = next(Requirement(d) for d in deps if Requirement(d).name == "cryptography")
     locked = _locked_version("cryptography")
     assert req.specifier.contains(locked), f"uv.lock pins cryptography {locked}, pyproject wants {req.specifier}"
+
+
+def test_optional_renderers_stay_out_of_sdk_dependencies() -> None:
+    """Atlas owns documentation. Optional PNG rendering belongs to chart consumers."""
+    with (ROOT / "pyproject.toml").open("rb") as fh:
+        project = tomllib.load(fh)["project"]
+    with (ROOT / "uv.lock").open("rb") as fh:
+        locked = tomllib.load(fh)["package"]
+    extras = project.get("optional-dependencies", {})
+    assert "docs" not in extras
+    retired = {"sphinx", "sphinx-rtd-theme", "sphinx-autodoc-typehints", "myst-parser", "docutils", "matplotlib", "pillow"}
+    for requirements in (project["dependencies"], *extras.values()):
+        assert retired.isdisjoint(canonicalize_name(Requirement(req).name) for req in requirements)
+    assert retired.isdisjoint(canonicalize_name(pkg["name"]) for pkg in locked)
 
 
 def test_manifest_includes_only_files_that_exist() -> None:

@@ -22,11 +22,12 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from typing import Any, cast
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 
 import requests
 
 from ._url_security import enforce_transport_security
+from .identity.client import TokenSet
 
 Transport = Callable[[str, str, dict[str, str], str | None], tuple[int, Any]]
 
@@ -40,7 +41,8 @@ class MemoryError(Exception):
 def _default_transport(
     method: str, url: str, headers: dict[str, str], body: str | None
 ) -> tuple[int, Any]:
-    resp = requests.request(method, url, headers=headers, data=body, timeout=300)
+    # A redirect must never forward a detached identity signature to another host.
+    resp = requests.request(method, url, headers=headers, data=body, timeout=300, allow_redirects=False)
     parsed: Any = {}
     if resp.text:
         try:
@@ -86,12 +88,20 @@ class OrgMemory:
     """Per-org, per-repo read/write surface. Obtain via ``MemoryClient.org(id)``."""
 
     def __init__(
-        self, origin: str, org: str, transport: Transport, token: Callable[[], str]
+        self, origin: str, org: str, transport: Transport, token: Callable[[], str],
+        pq_signature: str | None = None,
     ):
         self._origin = origin
         self._org = org
         self._transport = transport
         self._token = token
+        self._pq_signature = pq_signature
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"authorization": "Bearer " + self._token()}
+        if self._pq_signature is not None:
+            headers["X-Citrate-PQ-Sig"] = self._pq_signature
+        return headers
 
     def layout(self) -> dict[str, Any]:
         """GET /api/orgs/:org/layout — the PCA-2D constellation scene."""
@@ -167,10 +177,7 @@ class OrgMemory:
             body["kind"] = kind
         if valid_from is not None:
             body["valid_from"] = valid_from
-        headers = {
-            "authorization": "Bearer " + self._token(),
-            "content-type": "application/json",
-        }
+        headers = {**self._headers(), "content-type": "application/json"}
         status, parsed = self._transport(
             "POST", self._base() + "/assert", headers, json.dumps(body)
         )
@@ -183,7 +190,7 @@ class OrgMemory:
 
     def _get(self, path: str, params: dict[str, str]) -> dict[str, Any]:
         qs = ("?" + urlencode(params)) if params else ""
-        headers = {"authorization": "Bearer " + self._token()}
+        headers = self._headers()
         status, parsed = self._transport(
             "GET", f"{self._base()}/{path}{qs}", headers, None
         )
@@ -217,9 +224,21 @@ class MemoryClient:
         id_token: str | None = None,
         transport: Transport | None = None,
         allow_insecure_http: bool = False,
+        *,
+        tokens: TokenSet | None = None,
     ):
         if not origin:
             raise MemoryError("memory gateway origin not configured")
+        self._pq_signature: str | None = None
+        if tokens is not None:
+            target = urlparse(origin)
+            if (target.scheme != "https" or not target.hostname or target.username is not None
+                    or target.query or target.fragment or target.path.strip("/") or target.params):
+                raise MemoryError("paired tokens require a trusted HTTPS gateway origin")
+            if id_token is not None or not tokens.citrate_pq_sig:
+                raise MemoryError("provide a verified token pair without an id_token override")
+            id_token = tokens.id_token
+            self._pq_signature = tokens.citrate_pq_sig
         origin = origin.rstrip("/")
         # SPY-B-004: org routes send `Authorization: Bearer <id_token>` — an OIDC
         # identity assertion. A remote http:// origin would ship it in cleartext.
@@ -237,7 +256,7 @@ class MemoryClient:
     def org(self, org: str) -> OrgMemory:
         if not org:
             raise MemoryError("org id required")
-        return OrgMemory(self._origin, org, self._transport, self._require_token)
+        return OrgMemory(self._origin, org, self._transport, self._require_token, self._pq_signature)
 
     def _require_token(self) -> str:
         if not self._id_token:

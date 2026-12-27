@@ -21,7 +21,7 @@ from citrate_sdk.treasury import (
     STABLECOIN_TREASURY_ABI,
     TreasuryManager,
 )
-from tests._chain_rpc import chain_rpc
+from tests._chain_rpc import LEGACY_GENESIS, chain_rpc
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -57,6 +57,7 @@ class TestTreasuryManager:
     def _make_manager(self, rpc_call=None):
         return TreasuryManager(
             rpc_call=rpc_call or MagicMock(),
+            expected_genesis_hash=LEGACY_GENESIS,
             default_account=DEFAULT_ACCOUNT,
             contract_addresses={
                 "stablecoinTreasury": FAKE_TREASURY_ADDR,

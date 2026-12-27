@@ -69,8 +69,8 @@ def test_no_r1006_post_genesis_address_leaks() -> None:
         assert dead not in blob, dead
 
 
-def test_staking_manager_says_liquid_staking_is_not_in_r1007() -> None:
-    with pytest.raises(ConfigurationError, match="not in the r1007 address book"):
+def test_staking_manager_says_liquid_staking_is_not_in_current_book() -> None:
+    with pytest.raises(ConfigurationError, match="not in the current address book"):
         StakingManager(_manager_rpc(R1007)[0], default_account=ACCT).deposit("1")
 
 
@@ -141,7 +141,7 @@ def test_client_send_refuses_before_signing_on_another_network() -> None:
 
 
 def test_client_send_goes_through_on_r1007() -> None:
-    c, methods = _client(R1007)
+    c, methods = _client(R1007_RETIRED, expected_genesis_hash=R1007_RETIRED)
     c._send_transaction("0x" + "00" * 19 + "01", {"x": 1})
     assert "eth_sendRawTransaction" in methods
 
@@ -183,8 +183,8 @@ def test_manager_write_refuses_an_r1006_node_before_sending() -> None:
 
 
 def test_manager_write_sends_on_r1007_and_checks_once() -> None:
-    rpc, methods = _manager_rpc(R1007)
-    mgr = ComputeManager(rpc, default_account=ACCT, contract_addresses=ADDRS)
+    rpc, methods = _manager_rpc(R1007_RETIRED)
+    mgr = ComputeManager(rpc, default_account=ACCT, contract_addresses=ADDRS, expected_genesis_hash=R1007_RETIRED)
     mgr.heartbeat()
     mgr.heartbeat()
     assert methods.count("eth_getBlockByNumber") == 1 and methods.count("eth_sendTransaction") == 2
@@ -221,8 +221,8 @@ def test_manager_failure_is_not_cached() -> None:
 
 
 def test_manager_rechecks_after_a_failure_and_then_caches_success() -> None:
-    rpc, methods = _switching_manager_rpc([R1006, R1007])
-    mgr = ComputeManager(rpc, default_account=ACCT, contract_addresses=ADDRS)
+    rpc, methods = _switching_manager_rpc([R1006, R1007_RETIRED])
+    mgr = ComputeManager(rpc, default_account=ACCT, contract_addresses=ADDRS, expected_genesis_hash=R1007_RETIRED)
     with pytest.raises(WrongNetworkError):
         mgr.heartbeat()
     assert "eth_sendTransaction" not in methods
@@ -244,7 +244,8 @@ def test_manager_fails_closed_when_block_0_is_unreadable(answer: Any) -> None:
 
 def test_manager_override_and_opt_out() -> None:
     rpc, methods = _manager_rpc(R1006)
-    ComputeManager(rpc, default_account=ACCT, contract_addresses=ADDRS, expected_genesis_hash=None).heartbeat()
+    with pytest.raises(WrongNetworkError, match="explicit genesis"):
+        ComputeManager(rpc, default_account=ACCT, contract_addresses=ADDRS, expected_genesis_hash=None).heartbeat()
     assert "eth_getBlockByNumber" not in methods
     rpc2, _ = _manager_rpc(R1006)
     ComputeManager(rpc2, default_account=ACCT, contract_addresses=ADDRS, expected_genesis_hash=R1006).heartbeat()

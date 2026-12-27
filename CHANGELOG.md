@@ -1,9 +1,48 @@
+---
+created: 2026-12-26T23:14:50Z
+branch: feat/tok1b-sdk-20261226
+author: Citrate SDK maintainers and Codex
+status: candidate
+sprint: SDK-TOK1B
+---
+
 # Changelog
 
 All notable changes to `citrate-labs-sdk` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [0.10.0rc1] — unpublished candidate
+
+### Migrate to TOK1B
+
+- `authorize_url` adds `prompt=consent` when requesting `offline_access`, including
+  the default scopes. Omit `offline_access` for a session without a refresh request.
+- The `[dev]` extra no longer installs Matplotlib. All eight economics charts still
+  render PNGs when your charting environment provides Matplotlib. Simulations and type
+  checks run without a plotting backend.
+- Paired Identity grants follow Core's audience and authorized-party rules. Pass a
+  trusted `pq_pin` with `citrate_pq_sig` for standalone dual verification.
+- **Breaking change for docs builds.** Drop `[docs]` from `citrate-labs-sdk[docs]` and
+  declare Sphinx dependencies in your own docs project. Atlas generates the SDK reference
+  from source and CLI help with `citrate-docs/scripts/gen-api-refs.mjs`.
+- Run `citrate doctor` or `client.network_report()` to check the RPC identity and genesis.
+  `list_models(owner, limit)` now sends positional filters and `get_model_info` unwraps the
+  node's `model` field. Flat legacy details remain supported.
+- Legacy model uploads, on-chain inference, contract deployments and manager transactions
+  refuse TOK1B before signing or sending. Move supported member operations to Core.
+  For a compatible legacy chain using 40204, supply its trusted genesis and addresses.
+  Disabling genesis checks no longer permits sends on 40204.
+- First-party clients must set `IdentityClient(..., pq_pin=trusted_pin)`, retain
+  `TokenSet.citrate_pq_sig` on login and refresh, and use a cryptography provider with
+  ML-DSA-65 support. Standalone verification requires `pq_pin` and `citrate_pq_sig`.
+  Third-party OIDC remains available. For Memory, pass `tokens=` and a trusted HTTPS origin.
+  The built-in Identity and Memory HTTP transports reject redirects.
+- Read the member binding with `pq_account` and the faucet state with `starter_salt_status`.
+  Both require an authorized access token. `request_deploy_permit` is deprecated and applies
+  only to legacy Kernel wallets. On TOK1B it now raises `NotOnThisNetworkError` before
+  contacting Identity. Use Core for PQAccount enrollment.
 
 ### Changed
 
@@ -20,11 +59,6 @@ All notable changes to `citrate-labs-sdk` are documented here. This project adhe
   `predict_wallet_address` / `verify_wallet_address_on_chain` raise the new error with the book
   defaults (no CitrateWalletFactory or CitrateWallet on TOK1B) before any RPC call. They still
   work with a factory and implementation the caller supplies.
-- A plain value transfer to an address that holds code is refused on TOK1B in every case: the
-  one earlier exception (a CitrateWallet proxy) needs a wallet implementation the book no longer
-  has.
-- Not in this change: a PQ account flow (address prediction and transfers for
-  `PQAccountFactory` accounts).
 - `TreasuryManager.get_credit_price_usd` fails closed on a stale or unset oracle price (X21, oracle
   v2 ADR fed#745 consumer C9). `BulkComputeGateway.currentCreditPriceUsd()` has no staleness
   check, so the manager first reads the gateway's `oracle()`, its `lastComputeUpdateBlock()` and

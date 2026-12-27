@@ -42,6 +42,7 @@ from citrate_sdk.identity.jwt import IdTokenError, verify_id_token
 from citrate_sdk.ipfs import IPFSClient, IPFSManager
 from citrate_sdk.learning import ClassroomManager, LearningManager
 from citrate_sdk.models import ModelConfig
+from tests._chain_rpc import LEGACY_GENESIS
 
 OWNER = "0x" + "11" * 32
 ACCT = "0x" + "01" * 20
@@ -174,7 +175,7 @@ def test_unencrypted_deploy_sends_an_empty_access_list(tmp_path: Path) -> None:
 
     mp = tmp_path / "m.onnx"
     mp.write_bytes(b"w")
-    client = CitrateClient("http://localhost:8545", private_key=OWNER)
+    client = CitrateClient("http://localhost:8545", private_key=OWNER, expected_genesis_hash=LEGACY_GENESIS)
     box: dict[str, Any] = {}
 
     def rpc(method: str, params: Any = None) -> Any:
@@ -182,7 +183,7 @@ def test_unencrypted_deploy_sends_an_empty_access_list(tmp_path: Path) -> None:
             box["raw"] = params[0]
             return "0x" + "ab" * 32
         return {"eth_getTransactionCount": "0x0", "eth_chainId": hex(40204), "eth_gasPrice": "0x1",
-                "eth_getBlockByNumber": {"number": "0x0", "hash": _contract.genesis_hash()}}[method]
+                "eth_getBlockByNumber": {"number": "0x0", "hash": LEGACY_GENESIS}}[method]
 
     stubs: dict[str, Any] = {"_rpc_call": rpc, "_upload_to_ipfs": lambda d: "bafy",
                              "_wait_for_receipt": lambda h: {"logs": []},
@@ -201,11 +202,12 @@ class TestPinnedSend:
 
         class M:
             _expected_chain_id = 40204
+            _expected_genesis = LEGACY_GENESIS
             _chain_verified = False
 
             def _rpc_call(self, method: str, params: Any) -> Any:
                 if method == "eth_getBlockByNumber":  # r1006 genesis guard reads block 0
-                    return {"number": "0x0", "hash": _contract.genesis_hash()}
+                    return {"number": "0x0", "hash": LEGACY_GENESIS}
                 if method == "eth_chainId":
                     return 40204
                 sent.append(params[0])
@@ -221,7 +223,7 @@ def _rpc_capture(result: str = "0xhash") -> tuple[Any, list[Any]]:
 
     def rpc(method: str, params: Any) -> Any:
         if method == "eth_getBlockByNumber":  # r1006 genesis guard reads block 0
-            return {"number": "0x0", "hash": _contract.genesis_hash()}
+            return {"number": "0x0", "hash": LEGACY_GENESIS}
         if method == "eth_chainId":
             return hex(40204)
         if method == "eth_sendTransaction":
@@ -234,13 +236,13 @@ def _rpc_capture(result: str = "0xhash") -> tuple[Any, list[Any]]:
 class TestLearningManagers:
     def test_create_targets_the_registry_with_a_32_byte_invite_secret(self) -> None:
         rpc, sent = _rpc_capture()
-        mgr = ClassroomManager(rpc, default_account=ACCT, classroom_address=ADDR)
+        mgr = ClassroomManager(rpc, expected_genesis_hash=LEGACY_GENESIS, default_account=ACCT, classroom_address=ADDR)
         mgr.create("c", 3)
         assert sent[-1]["to"] == ADDR and len(mgr.last_invite_code or "") == 66
 
     def test_create_pool_targets_the_pool(self) -> None:
         rpc, sent = _rpc_capture()
-        LearningManager(rpc, default_account=ACCT, contract_addresses={"learningPool": ADDR}).create_pool("p", "d", "Open", "1")
+        LearningManager(rpc, expected_genesis_hash=LEGACY_GENESIS, default_account=ACCT, contract_addresses={"learningPool": ADDR}).create_pool("p", "d", "Open", "1")
         assert sent[-1]["to"] == ADDR
 
     def test_get_classroom_accepts_unprefixed_hex(self) -> None:
@@ -559,7 +561,7 @@ class TestSecondRound:
 
     def test_learning_tx_shape(self) -> None:
         rpc, sent = _rpc_capture()
-        ClassroomManager(rpc, default_account=ACCT, classroom_address=ADDR, gas_limit=123).unenroll()
+        ClassroomManager(rpc, expected_genesis_hash=LEGACY_GENESIS, default_account=ACCT, classroom_address=ADDR, gas_limit=123).unenroll()
         tx = sent[-1]
         assert set(tx) == {"from", "to", "data", "value", "gas", "gasPrice", "chainId"}
         assert (tx["from"], tx["value"], tx["gas"], tx["gasPrice"]) == (ACCT, "0x0", hex(123), "0x3b9aca00")
@@ -677,7 +679,7 @@ class TestDeployMore:
 
         mp = tmp_path / "m.onnx"
         mp.write_bytes(b"weights")
-        client = CitrateClient("http://localhost:8545", private_key=OWNER)
+        client = CitrateClient("http://localhost:8545", private_key=OWNER, expected_genesis_hash=LEGACY_GENESIS)
         box: dict[str, Any] = {}
 
         def rpc(method: str, params: Any = None) -> Any:
@@ -685,7 +687,7 @@ class TestDeployMore:
                 box["raw"] = params[0]
                 return "0x" + "cd" * 32
             return {"eth_getTransactionCount": "0x0", "eth_chainId": hex(40204), "eth_gasPrice": "0x1",
-                "eth_getBlockByNumber": {"number": "0x0", "hash": _contract.genesis_hash()}}[method]
+                "eth_getBlockByNumber": {"number": "0x0", "hash": LEGACY_GENESIS}}[method]
 
         def wait(h: str) -> Any:
             assert h == "0x" + "cd" * 32

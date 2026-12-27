@@ -4,6 +4,7 @@ Citrate Client - Main SDK interface for Citrate blockchain interaction
 
 import hashlib
 import json
+import re
 import time
 from dataclasses import asdict
 from pathlib import Path
@@ -11,7 +12,12 @@ from typing import Any, cast
 
 import requests
 
-from ._chain_guard import UNSET, assert_genesis, resolve_expected_genesis
+from ._chain_guard import (
+    UNSET,
+    assert_genesis,
+    require_direct_write,
+    resolve_expected_genesis,
+)
 from ._generated import contract as _contract
 from ._url_security import enforce_transport_security
 from .crypto import (
@@ -19,7 +25,7 @@ from .crypto import (
     KeyManager,
     assert_payload_has_no_key_share_material,
 )
-from .errors import CitrateError, ModelNotFoundError
+from .errors import CitrateError, ModelNotFoundError, WrongNetworkError
 from .ipfs import upload_to_ipfs
 from .models import InferenceRequest, InferenceResult, ModelConfig, ModelDeployment
 
@@ -91,11 +97,11 @@ class CitrateClient:
                 (e.g. Ethereum mainnet). Pass an explicit value only when
                 genuinely targeting a different Citrate network.
             expected_genesis_hash: the block-0 hash the RPC must report before the
-                client signs a transaction. r1005, r1006 and r1007 share chain id 40204,
+                client signs a transaction. r1005, r1006, r1007 and TOK1B share chain id 40204,
                 so the chain id alone cannot tell them apart. Defaults to the
-                vendored address book's genesis (r1007 today) when ``chain_id`` is the
+                vendored address book's genesis (TOK1B) when ``chain_id`` is the
                 vendored chain, and to no check for another ``chain_id``. Pass a
-                hash for another network, or ``None`` to skip (a local dev chain).
+                hash for another network. On 40204, ``None`` permits reads only.
         """
         self.timeout = timeout
         # SPY-B-005: the chain-id that domain-separates every signature is PINNED to
@@ -174,6 +180,39 @@ class CitrateClient:
         assert_genesis(self._rpc_call, self._expected_genesis)
         self._network_verified = True
 
+    def _require_direct_write(self) -> None:
+        """Before legacy uploads and signing, verify the selected network and its capability."""
+        self.verify_network()
+        require_direct_write(self._expected_chain_id, self._expected_genesis)
+        self._eip155_chain_id()
+
+    def network_report(self) -> dict[str, Any]:
+        """Verify the current book via eth_chainId, block zero and citrate_nodeIdentity.
+
+        Reports configured addresses only. This read does not certify runtime bytecode.
+        """
+        expected = _contract.genesis_hash()
+        if self._expected_genesis != expected or self._expected_chain_id != _contract.chain_id():
+            raise WrongNetworkError("Network diagnostics require the vendored chain and genesis.")
+        chain_id = self.get_chain_id()
+        if chain_id != _contract.chain_id():
+            raise WrongNetworkError("RPC chain ID differs from the vendored book.")
+        assert_genesis(self._rpc_call, expected)
+        node = self._rpc_call("citrate_nodeIdentity", [])
+        if (not isinstance(node, dict) or node.get("chainId") != hex(chain_id)
+                or node.get("genesisHash") != expected):
+            raise WrongNetworkError("Node identity disagrees with the RPC chain or genesis.")
+        sync = node.get("syncState")
+        sha = node.get("gitSha")
+        if (not isinstance(sync, dict) or not isinstance(sync.get("state"), str)
+                or not isinstance(sha, str) or not sha):
+            raise CitrateError("Missing node revision or sync state.")
+        return {
+            "chainId": chain_id, "genesisHash": expected, "bookKind": _contract.book_kind(),
+            "gitSha": sha, "syncState": sync["state"], "aaStack": _contract.aa_stack(),
+            "directWrites": False,
+        }
+
     def get_chain_id(self) -> int:
         """Get blockchain chain ID.
 
@@ -222,6 +261,8 @@ class CitrateClient:
         model_path = Path(model_path)
         if not model_path.exists():
             raise CitrateError(f"Model file not found: {model_path}")
+
+        self._require_direct_write()
 
         # Read and hash model file
         model_data = model_path.read_bytes()
@@ -347,10 +388,13 @@ class CitrateClient:
                     "encrypted=True but no KeyManager is configured (no private_key). "
                     "Refusing to send the inference input in plaintext (SPY-B-013)."
                 )
+            self._require_direct_write()
             encrypted_input = self.key_manager.encrypt_data(
                 json.dumps(input_data), recipient_public_key
             )
             request.input_data = {"encrypted": encrypted_input}
+        else:
+            self._require_direct_write()
 
         # Call inference precompile. SPY-B-007: address read from the vendored
         # canonical table (ModelInference = 0x..0101), not a hardcoded literal.
@@ -394,10 +438,14 @@ class CitrateClient:
         params = [model_id]
         result = self._rpc_call("citrate_getModel", params)
 
+        if isinstance(result, dict) and "model" in result:
+            result = result["model"]
         if not result:
             raise ModelNotFoundError(f"Model not found: {model_id}")
 
-        return cast("dict[str, Any]", result)
+        if not isinstance(result, dict):
+            raise CitrateError("Malformed citrate_getModel result")
+        return result
 
     def list_models(self, owner: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
         """List deployed models.
@@ -409,11 +457,19 @@ class CitrateClient:
         returns nothing". Unwrap, and tolerate a bare list in case the node's
         shape changes back.
         """
-        params = [owner, limit] if owner else [limit]
+        # core/api/src/server.rs parses (Option<Address>, Option<usize>) and silently
+        # drops both filters on malformed input. Keep the null owner slot on the wire.
+        if owner is not None and (not isinstance(owner, str) or not re.fullmatch(r"(?:0x)?[a-fA-F0-9]{40}", owner)):
+            raise CitrateError("owner must be a 20-byte address")
+        if type(limit) is not int or not 0 <= limit < 2**64:
+            raise CitrateError("limit must be an unsigned 64-bit integer")
+        params = [owner, limit]
         result = self._rpc_call("citrate_listModels", params)
         if isinstance(result, dict):
-            return cast("list[dict[str, Any]]", result.get("models", []))
-        return result or []
+            result = result.get("models", [])
+        if not isinstance(result, list) or not all(isinstance(row, dict) for row in result):
+            raise CitrateError("Malformed citrate_listModels result")
+        return result
 
     def purchase_model_access(self, model_id: str, payment_amount: int) -> str:
         """Purchase access to a paid model.
@@ -558,8 +614,7 @@ class CitrateClient:
         if not self.key_manager:
             raise CitrateError("Private key required for transactions")
 
-        # r1006: refuse another network (same chain id, different genesis) before signing.
-        self.verify_network()
+        self._require_direct_write()
 
         # A plain value transfer to a contract is refused before anything is signed.
         if to_address is not None and data_hex in ("", "0x") and value > 0:
@@ -611,6 +666,7 @@ class CitrateClient:
             raise CitrateError("deploy_contract: data must be non-empty 0x-prefixed hex") from e
         if not self.key_manager:
             raise CitrateError("Private key required for contract deployment")
+        self._require_direct_write()
         if gas_limit is None:
             estimate = self._rpc_call(
                 "eth_estimateGas",

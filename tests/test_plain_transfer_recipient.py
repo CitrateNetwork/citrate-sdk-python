@@ -14,6 +14,7 @@ from citrate_sdk.identity.wallet import (
     CITRATE_WALLET_PROXY_RUNTIME,
     ERC1967_IMPLEMENTATION_SLOT,
 )
+from tests._chain_rpc import LEGACY_GENESIS
 
 # Two addresses that hold code (the RPC double below answers code for them).
 WRAPPED_SALT = "0xaa918302b94a4b0e75e01e019cc6b819b4f7c906"
@@ -30,7 +31,7 @@ OTHER_IMPL = "0x4444444444444444444444444444444444444444"
 
 
 def _client():
-    c = CitrateClient(rpc_url="http://example", allow_insecure_http=True)
+    c = CitrateClient(rpc_url="http://example", allow_insecure_http=True, expected_genesis_hash=LEGACY_GENESIS)
     km = MagicMock()
     km.get_address.return_value = "0x9858effd232b4033e47d90003d41ec34ecaeda94"
     km.sign_transaction.return_value = "0xsigned"
@@ -142,7 +143,7 @@ def test_value_to_a_citrate_wallet_is_sent_on_a_network_that_has_the_wallet():
     assert methods[-1] == "eth_sendRawTransaction"
 
 
-def test_value_to_a_wallet_proxy_is_refused_on_tok1b_which_has_no_citrate_wallet():
+def test_value_to_a_wallet_proxy_is_refused_without_a_citrate_wallet():
     assert "CitrateWallet" not in _contract.aa_stack()
     c, methods, _, err = _send(SMART_WALLET)
     assert err is not None and str(err) == CONTRACT_RECIPIENT

@@ -1,7 +1,7 @@
 """ID-token verification (DEVX-S1) — Python parity, using ``cryptography`` (already a dep).
 
 Hardened against the OIDC attack classes: alg:none, alg-confusion (HS*), wrong aud/iss,
-expired/not-before, tampered signature, kid mismatch. RS256 only.
+expired/not-before, tampered signature, kid mismatch. First-party audiences require dual JWS.
 """
 from __future__ import annotations
 
@@ -11,10 +11,12 @@ import math
 import time
 from typing import Any, cast
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicNumbers
+
+from ._dual import FIRST_PARTY_AUDIENCES, verify_signatures
 
 
 class IdTokenError(Exception):
@@ -48,8 +50,69 @@ def verify_id_token(
     now_ms: int | None = None,
     clock_tolerance_sec: int = 60,
     nonce: str | None = None,
+    *,
+    pq_pin: str | None = None,
+    citrate_pq_sig: str | None = None,
 ) -> dict[str, Any]:
     """Verify an OIDC ID token and return its (now-trusted) claims. Raises IdTokenError."""
+    dual = pq_pin is not None or citrate_pq_sig is not None or audience in FIRST_PARTY_AUDIENCES
+    if not isinstance(token, str):
+        raise IdTokenError("missing ID token")
+    if dual:
+        try:
+            verify_signatures(token, citrate_pq_sig, pq_pin, jwks)
+        except (ImportError, UnsupportedAlgorithm) as exc:
+            raise IdTokenError("ML-DSA-65 provider unavailable, refusing first-party authentication") from exc
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            raise IdTokenError("trusted PQ pin and valid RS256 and ML-DSA-65 signatures required") from exc
+    else:
+        _verify_rs256(token, jwks)
+    parts = token.split(".")
+    payload = _decode(parts[1])
+    if not isinstance(payload, dict):
+        raise IdTokenError("claims must be an object")
+    if dual and (not isinstance(payload.get("sub"), str) or not payload["sub"]):
+        raise IdTokenError("missing subject")
+    if payload.get("iss") != issuer:
+        raise IdTokenError("iss mismatch: {}".format(payload.get("iss")))
+    aud = payload.get("aud")
+    if dual:
+        # Match Core's OIDC audience and authorized-party checks for paired grants.
+        if not isinstance(aud, str) and not (isinstance(aud, list) and all(isinstance(a, str) for a in aud)):
+            raise IdTokenError("aud must be a string or a list of strings")
+        multiple = isinstance(aud, list) and len(aud) > 1
+        if (multiple or "azp" in payload) and payload.get("azp") != audience:
+            raise IdTokenError("azp mismatch")
+    aud_ok = (audience in aud) if isinstance(aud, list) else (aud == audience)
+    if not aud_ok:
+        raise IdTokenError("aud mismatch")
+
+    now = (now_ms if now_ms is not None else int(time.time() * 1000)) // 1000
+    tol = clock_tolerance_sec
+    # PBA-L6b-029: exp and iat are REQUIRED numeric claims (OIDC Core 2). The
+    # old check ran only when exp happened to be a number, so a token with no
+    # exp, or a string or list one, never expired.
+    exp = payload.get("exp")
+    if not _is_number(exp):
+        raise IdTokenError("token has no numeric exp claim")
+    if not _is_number(payload.get("iat")):
+        raise IdTokenError("token has no numeric iat claim")
+    if cast(float, payload["iat"]) > now + tol:
+        raise IdTokenError("token issued in the future (iat)")
+    if now > cast(float, exp) + tol:
+        raise IdTokenError("token expired")
+    nbf = payload.get("nbf")
+    if nbf is not None and not _is_number(nbf):
+        raise IdTokenError("invalid nbf")
+    if isinstance(nbf, (int, float)) and now + tol < nbf:
+        raise IdTokenError("token not yet valid")
+    if nonce is not None and payload.get("nonce") != nonce:
+        raise IdTokenError("nonce mismatch")
+    return payload
+
+
+def _verify_rs256(token: str, jwks: list[dict[str, Any]]) -> None:
+    """Ordinary third-party OIDC without a configured PQ pin."""
     parts = token.split(".")
     if len(parts) != 3:
         raise IdTokenError("token must have three segments")
@@ -80,32 +143,3 @@ def verify_id_token(
         pub.verify(_b64url_bytes(parts[2]), signing_input, padding.PKCS1v15(), hashes.SHA256())
     except InvalidSignature:
         raise IdTokenError("signature verification failed")
-
-    payload = _decode(parts[1])
-    if payload.get("iss") != issuer:
-        raise IdTokenError("iss mismatch: {}".format(payload.get("iss")))
-    aud = payload.get("aud")
-    aud_ok = (audience in aud) if isinstance(aud, list) else (aud == audience)
-    if not aud_ok:
-        raise IdTokenError("aud mismatch")
-
-    now = (now_ms if now_ms is not None else int(time.time() * 1000)) // 1000
-    tol = clock_tolerance_sec
-    # PBA-L6b-029: exp and iat are REQUIRED numeric claims (OIDC Core 2). The
-    # old check ran only when exp happened to be a number, so a token with no
-    # exp, or a string or list one, never expired.
-    exp = payload.get("exp")
-    if not _is_number(exp):
-        raise IdTokenError("token has no numeric exp claim")
-    if not _is_number(payload.get("iat")):
-        raise IdTokenError("token has no numeric iat claim")
-    if cast(float, payload["iat"]) > now + tol:
-        raise IdTokenError("token issued in the future (iat)")
-    if now > cast(float, exp) + tol:
-        raise IdTokenError("token expired")
-    nbf = payload.get("nbf")
-    if isinstance(nbf, (int, float)) and now + tol < nbf:
-        raise IdTokenError("token not yet valid")
-    if nonce is not None and payload.get("nonce") != nonce:
-        raise IdTokenError("nonce mismatch")
-    return payload

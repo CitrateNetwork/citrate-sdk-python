@@ -20,7 +20,8 @@ from citrate_sdk.crypto import EncryptionConfig, KeyManager
 def main() -> None:
     """Run encrypted inference example"""
 
-    # Configuration
+    # Legacy direct transaction demo for a local devnet. TOK1B requires PQAccount approval.
+    dev_chain_id = 31337
     RPC_URL = os.getenv("CITRATE_RPC_URL", "http://localhost:8545")
     PRIVATE_KEY = os.getenv("CITRATE_PRIVATE_KEY")
 
@@ -30,7 +31,7 @@ def main() -> None:
 
     # Connect to Citrate
     print(f"Connecting to Citrate at {RPC_URL}...")
-    client = CitrateClient(rpc_url=RPC_URL, private_key=PRIVATE_KEY)
+    client = CitrateClient(rpc_url=RPC_URL, chain_id=dev_chain_id, private_key=PRIVATE_KEY)
     assert client.key_manager is not None  # constructed with a private key
 
     try:

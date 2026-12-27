@@ -13,12 +13,12 @@ from typing import Any
 
 import pytest
 
-from citrate_sdk._generated import contract as _contract
 from citrate_sdk.compute import ComputeManager
 from citrate_sdk.errors import CitrateError
 from citrate_sdk.farming import FarmingManager
 from citrate_sdk.learning import ClassroomManager, LearningManager, StakingManager
 from citrate_sdk.treasury import TreasuryManager
+from tests._chain_rpc import LEGACY_GENESIS
 
 ACCT = "0x" + "01" * 20
 A = "0x" + "02" * 20
@@ -31,7 +31,7 @@ def _rpc(chain: int) -> tuple[Any, list[str]]:
     def rpc(method: str, params: Any) -> Any:
         methods.append(method)
         if method == "eth_getBlockByNumber":  # r1006 genesis guard reads block 0
-            return {"number": "0x0", "hash": _contract.genesis_hash()}
+            return {"number": "0x0", "hash": LEGACY_GENESIS}
         if method == "eth_chainId":
             return hex(chain)
         return "0xhash"
@@ -62,13 +62,13 @@ def test_right_chain_sends_with_chain_id_field(name: str, write: Any) -> None:
 
     def rpc(method: str, params: Any) -> Any:
         if method == "eth_getBlockByNumber":  # r1006 genesis guard reads block 0
-            return {"number": "0x0", "hash": _contract.genesis_hash()}
+            return {"number": "0x0", "hash": LEGACY_GENESIS}
         if method == "eth_chainId":
             return hex(40204)
         sent.append(params[0])
         return "0xhash"
 
-    write(rpc)
+    write(rpc, expected_genesis_hash=LEGACY_GENESIS)
     assert sent and sent[-1]["chainId"] == hex(40204), name
 
 
