@@ -17,6 +17,8 @@ All notable changes to `citrate-labs-sdk` are documented here. This project adhe
 
 ### Migrate to TOK1B
 
+- `authorize_url` adds `prompt=consent` when requesting `offline_access`, including
+  the default scopes. Omit `offline_access` for a session without a refresh request.
 - The `[dev]` extra no longer installs Matplotlib. All eight economics charts still
   render PNGs when your charting environment provides Matplotlib. Simulations and type
   checks run without a plotting backend.

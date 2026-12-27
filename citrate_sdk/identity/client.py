@@ -189,17 +189,22 @@ class IdentityClient:
 
     def authorize_url(self, state: str, nonce: str, pkce: Pkce | None = None,
                       scopes: list[str] | None = None) -> tuple[str, Pkce]:
+        """Request explicit consent for offline access, as required by the authority."""
         pk = pkce or create_pkce()
+        requested = scopes if scopes is not None else self.scopes
+        scope = " ".join(self._id["scopes"] if requested is None else requested)
         params = {
             "client_id": self.client_id,
             "redirect_uri": self.redirect_uri,
             "response_type": "code",
-            "scope": " ".join(scopes or self.scopes or self._id["scopes"]),
+            "scope": scope,
             "state": state,
             "nonce": nonce,
             "code_challenge": pk.challenge,
             "code_challenge_method": "S256",
         }
+        if "offline_access" in scope.split():
+            params["prompt"] = "consent"
         base = (self._discovery or {}).get("authorization_endpoint") or (self._id["issuer"] + "/auth")
         return base + "?" + urlencode(params), pk
 

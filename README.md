@@ -117,6 +117,11 @@ PQAccount operations. This release does not create member wallets or send UserOp
 
 ### Verify a first-party Identity session
 
+The default scopes include `offline_access`, so `authorize_url` requests explicit consent
+for a refresh token. For an online-only session pass `scopes=["openid", "profile"]`.
+Only request offline access when your app needs it, and check `tokens.refresh_token`
+before attempting a refresh.
+
 Supply the trusted public pin from the app's deployment configuration. Use `kid:publicKey`
 with the ML-DSA-65 public key encoded as unpadded base64url. During rotation, provide two
 comma-separated pins with distinct key IDs. Never derive the pin from the token or JWKS.

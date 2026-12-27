@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import time
+from urllib.parse import parse_qs, urlsplit
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -76,6 +77,26 @@ def test_authorize_url():
     assert "code_challenge_method=S256" in url
     assert ("code_challenge=" + pk.challenge) in url
     assert ("client_id=" + CLIENT_ID) in url
+
+
+def test_offline_access_consent_follows_the_effective_scopes() -> None:
+    default = IdentityClient(CLIENT_ID, "https://app.example/callback")
+    online = IdentityClient(CLIENT_ID, default.redirect_uri, scopes=["openid"])
+    for client, override, consent in (
+        (default, None, True),
+        (default, ["openid", "profile"], False),
+        (default, ["openid", "offline_access_extended"], False),
+        (default, [], False),
+        (online, None, False),
+        (online, ["openid", "offline_access"], True),
+    ):
+        url, pkce = client.authorize_url("state", "nonce", scopes=override)
+        query = parse_qs(urlsplit(url).query, keep_blank_values=True)
+        assert query.get("prompt") == (["consent"] if consent else None)
+        assert ("offline_access" in query["scope"][0].split()) == consent
+        assert query["code_challenge"] == [pkce.challenge]
+        assert query["state"] == ["state"]
+        assert query["nonce"] == ["nonce"]
 
 
 def test_exchange_code_verifies_token():
