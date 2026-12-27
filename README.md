@@ -81,6 +81,14 @@ and declare any Sphinx tools you use in your own documentation project. Atlas ge
 Citrate SDK reference from Python source and CLI help with
 `citrate-docs/scripts/gen-api-refs.mjs`.
 
+### Optional economics charts
+
+Simulations and numeric results use NumPy. The eight PNG plotting functions load Matplotlib
+only when called and use a private headless canvas. If you previously got Matplotlib through
+`[dev]`, manage Matplotlib and its PNG dependencies in your own reviewed charting environment.
+The SDK raises `ImportError` when that renderer is unavailable. Importing the economics
+package leaves your application's plotting backend unchanged.
+
 ## Run locally
 This is a library plus a CLI. Install it into your environment, then either import it or use
 the CLI:
@@ -114,7 +122,10 @@ with the ML-DSA-65 public key encoded as unpadded base64url. During rotation, pr
 comma-separated pins with distinct key IDs. Never derive the pin from the token or JWKS.
 First-party login, refresh and direct SIWE grants require both RS256 and ML-DSA-65 signatures.
 Install the locked `cryptography` build with ML-DSA support. Missing support or a missing
-signature fails closed. Third-party OIDC keeps RS256 unless the application supplies a pin.
+signature fails closed. For multiple audiences the authorized party (`azp`) must match
+the client ID. For one audience, `azp` must match whenever present. Ordinary third-party
+OIDC clients keep RS256 unless configured with a pin. Passing `citrate_pq_sig` to
+`verify_id_token` selects dual verification and requires a trusted pin.
 
 ```python
 from citrate_sdk.identity import IdentityClient

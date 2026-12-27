@@ -204,12 +204,15 @@ class IdentityClient:
         return base + "?" + urlencode(params), pk
 
     def _verify_grant(self, tok: dict[str, Any], nonce: str | None = None) -> tuple[dict[str, Any], str | None]:
+        # The issuer may attach the extra signature to a conventional third-party
+        # grant. Opt in through trusted client configuration, never through the response.
+        dual = self.pq_pin is not None or self.client_id in FIRST_PARTY_AUDIENCES
+        detached = tok.get("citrate_pq_sig") if dual else None
         claims = verify_id_token(
             tok.get("id_token", ""), issuer=self._id["issuer"], audience=self.client_id,
-            jwks=self._get_jwks(), nonce=nonce, pq_pin=self.pq_pin, citrate_pq_sig=tok.get("citrate_pq_sig"),
+            jwks=self._get_jwks(), nonce=nonce, pq_pin=self.pq_pin, citrate_pq_sig=detached,
         )
-        dual = self.pq_pin is not None or self.client_id in FIRST_PARTY_AUDIENCES
-        return claims, tok["citrate_pq_sig"] if dual else None
+        return claims, detached
 
     def _finish_tokens(self, tok: dict[str, Any], nonce: str | None = None) -> TokenSet:
         claims, signature = self._verify_grant(tok, nonce)

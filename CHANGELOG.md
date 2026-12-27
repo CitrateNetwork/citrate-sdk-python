@@ -17,6 +17,11 @@ All notable changes to `citrate-labs-sdk` are documented here. This project adhe
 
 ### Migrate to TOK1B
 
+- The `[dev]` extra no longer installs Matplotlib. All eight economics charts still
+  render PNGs when your charting environment provides Matplotlib. Simulations and type
+  checks run without a plotting backend.
+- Paired Identity grants follow Core's audience and authorized-party rules. Pass a
+  trusted `pq_pin` with `citrate_pq_sig` for standalone dual verification.
 - **Breaking change for docs builds.** Drop `[docs]` from `citrate-labs-sdk[docs]` and
   declare Sphinx dependencies in your own docs project. Atlas generates the SDK reference
   from source and CLI help with `citrate-docs/scripts/gen-api-refs.mjs`.

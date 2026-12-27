@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,9 @@ from unittest.mock import Mock
 
 import pytest
 from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA65PrivateKey
 
 from citrate_sdk._generated import contract
 from citrate_sdk.identity import (
@@ -201,3 +205,111 @@ def test_starter_salt_status_only() -> None:
     with pytest.raises(IdentityError) as err:
         c.starter_salt_status("token")
     assert err.value.status == 403
+
+
+@pytest.fixture(scope="module")
+def grant_keys() -> tuple[rsa.RSAPrivateKey, MLDSA65PrivateKey]:
+    return rsa.generate_private_key(
+        public_exponent=65537, key_size=3072
+    ), MLDSA65PrivateKey.generate()
+
+
+def _encoded(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def _signed_grant(
+    keys: tuple[rsa.RSAPrivateKey, MLDSA65PrivateKey],
+    claims: dict[str, Any],
+) -> dict[str, Any]:
+    """Use fresh, ephemeral keys and the same payload for both JWS signatures."""
+    classic, pq = keys
+    payload = _encoded(json.dumps({**G["claims"], **claims}).encode())
+    compact = _encoded(b'{"alg":"RS256","kid":"rsa","typ":"JWT"}') + "." + payload
+    header = _encoded(b'{"alg":"ML-DSA-65","kid":"pq","typ":"JWT"}')
+    signature = classic.sign(compact.encode(), padding.PKCS1v15(), hashes.SHA256())
+    numbers = classic.public_key().public_numbers()
+    return {
+        "token": compact + "." + _encoded(signature),
+        "jwks": [
+            {
+                "kty": "RSA",
+                "kid": "rsa",
+                "n": _encoded(numbers.n.to_bytes(384, "big")),
+                "e": _encoded(numbers.e.to_bytes(3, "big")),
+            }
+        ],
+        "pq_pin": "pq:" + _encoded(pq.public_key().public_bytes_raw()),
+        "citrate_pq_sig": header
+        + "."
+        + _encoded(pq.sign(f"{header}.{payload}".encode())),
+    }
+
+
+@pytest.mark.parametrize(
+    "claims,accepted",
+    [
+        ({"aud": "citrate-core"}, True),
+        ({"aud": ["citrate-core"]}, True),
+        ({"aud": ["citrate-core", "peer"], "azp": "citrate-core"}, True),
+        ({"aud": ["citrate-core", "peer"]}, False),
+        ({"aud": ["citrate-core", "peer"], "azp": "peer"}, False),
+        ({"aud": ["citrate-core", 42], "azp": "citrate-core"}, False),
+        ({"aud": "citrate-core", "azp": "peer"}, False),
+        ({"aud": ["citrate-core"], "azp": None}, False),
+        ({"aud": 123, "azp": "citrate-core"}, False),
+    ],
+)
+def test_core_grant_audience(
+    grant_keys: tuple[rsa.RSAPrivateKey, MLDSA65PrivateKey],
+    claims: dict[str, Any],
+    accepted: bool,
+) -> None:
+    grant = _signed_grant(grant_keys, claims)
+    if accepted:
+        assert _verify(**grant)["aud"] == claims["aud"]
+    else:
+        with pytest.raises(IdTokenError):
+            _verify(**grant)
+
+
+def test_third_party_dual_opt_in(
+    grant_keys: tuple[rsa.RSAPrivateKey, MLDSA65PrivateKey],
+) -> None:
+    grant = _signed_grant(grant_keys, {"aud": ["third-party", "peer"]})
+    grant["pq_pin"] = None
+    with pytest.raises(IdTokenError):
+        _verify(audience="third-party", **grant)
+    grant.pop("citrate_pq_sig")
+    assert _verify(audience="third-party", citrate_pq_sig=None, **grant)["aud"] == [
+        "third-party",
+        "peer",
+    ]
+
+
+def test_third_party_client_uses_its_configured_grant_mode(
+    grant_keys: tuple[rsa.RSAPrivateKey, MLDSA65PrivateKey],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("citrate_sdk.identity.jwt.time.time", lambda: NOW)
+    grant = _signed_grant(grant_keys, {"aud": "third-party"})
+    issuer = G["claims"]["iss"]
+    response = {
+        "id_token": grant["token"],
+        "citrate_pq_sig": grant["citrate_pq_sig"],
+        "access_token": "opaque",
+    }
+
+    def transport(
+        method: str, url: str, headers: dict[str, str], body: Any
+    ) -> tuple[int, Any]:
+        if url.endswith("openid-configuration"):
+            return 200, {"issuer": issuer, "token_endpoint": issuer + "/token"}
+        if url.endswith("/jwks"):
+            return 200, {"keys": grant["jwks"]}
+        return 200, response
+
+    for pin in (None, grant["pq_pin"]):
+        client = IdentityClient("third-party", "x", transport=transport, pq_pin=pin)
+        tokens = client.exchange_code("code", "v" * 43, G["claims"]["nonce"])
+        assert tokens.citrate_pq_sig == (grant["citrate_pq_sig"] if pin else None)

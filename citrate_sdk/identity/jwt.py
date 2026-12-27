@@ -55,7 +55,7 @@ def verify_id_token(
     citrate_pq_sig: str | None = None,
 ) -> dict[str, Any]:
     """Verify an OIDC ID token and return its (now-trusted) claims. Raises IdTokenError."""
-    dual = pq_pin is not None or audience in FIRST_PARTY_AUDIENCES
+    dual = pq_pin is not None or citrate_pq_sig is not None or audience in FIRST_PARTY_AUDIENCES
     if not isinstance(token, str):
         raise IdTokenError("missing ID token")
     if dual:
@@ -76,6 +76,13 @@ def verify_id_token(
     if payload.get("iss") != issuer:
         raise IdTokenError("iss mismatch: {}".format(payload.get("iss")))
     aud = payload.get("aud")
+    if dual:
+        # Match Core's OIDC audience and authorized-party checks for paired grants.
+        if not isinstance(aud, str) and not (isinstance(aud, list) and all(isinstance(a, str) for a in aud)):
+            raise IdTokenError("aud must be a string or a list of strings")
+        multiple = isinstance(aud, list) and len(aud) > 1
+        if (multiple or "azp" in payload) and payload.get("azp") != audience:
+            raise IdTokenError("azp mismatch")
     aud_ok = (audience in aud) if isinstance(aud, list) else (aud == audience)
     if not aud_ok:
         raise IdTokenError("aud mismatch")
