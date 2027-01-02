@@ -1,0 +1,96 @@
+name: SDK supported chart renderer acceptance
+
+on:
+  push:
+    branches: [codex/rm25-sdk-renderer-acceptance]
+
+permissions:
+  contents: read
+
+env:
+  SDK_REF: 7e81e4df8e6481746b9f5e0fc426c9d3938f5f16
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  charts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 7e81e4df8e6481746b9f5e0fc426c9d3938f5f16
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Verify SDK revision and locked test inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SDK_REF"
+          grep -Fx 'version = "0.10.0rc1"' pyproject.toml
+          python -m pip install 'uv==0.12.19'
+          uv sync --frozen --extra dev --python 3.11
+          .venv/bin/python -c "import importlib.util; assert importlib.util.find_spec('matplotlib') is None"
+      - name: Verify the no-renderer boundary
+        run: uv run --no-sync pytest -q -rs tests/test_economics_charts.py
+      - name: Install the exact published renderer wheels in the temporary environment
+        run: |
+          set -euo pipefail
+          wheel_dir="$(mktemp -d "$RUNNER_TEMP/pillow.XXXXXX")"
+          printf '%s\n' 'Pillow==13.1.0 --hash=sha256:59d6c11b33880e24b61bf525dd67861595f521865615c61604728e3bb62ac94c' > "$wheel_dir/requirements.txt"
+          python -m pip --isolated download --index-url https://pypi.org/simple --require-hashes \
+            --no-deps --only-binary=:all: --dest "$wheel_dir" -r "$wheel_dir/requirements.txt"
+          wheel="$wheel_dir/pillow-13.1.0-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+          test -f "$wheel"
+          sha256sum "$wheel"
+          uv pip install --python .venv/bin/python --only-binary=:all: --no-deps \
+            'matplotlib==3.11.2' "$wheel" 'contourpy==1.3.3' 'cycler==0.12.1' \
+            'fonttools==4.66.0' 'kiwisolver==1.5.1' 'pyparsing==3.3.3' \
+            'python-dateutil==2.9.0.post0' 'six==1.17.0'
+          uv pip check --python .venv/bin/python
+      - name: Audit all installed third-party SDK and chart dependencies
+        run: |
+          set -euo pipefail
+          .venv/bin/python - <<'PYTHON' > "$RUNNER_TEMP/renderer-requirements.txt"
+          from importlib.metadata import distributions
+          from packaging.utils import canonicalize_name
+          from pathlib import Path
+          import tomllib
+
+          project = tomllib.loads(Path("pyproject.toml").read_text())
+          sdk_name = canonicalize_name(project["project"]["name"])
+          inventory = {}
+          for distribution in distributions():
+              name = canonicalize_name(distribution.metadata["Name"])
+              if name != sdk_name:
+                  version = distribution.version
+                  previous = inventory.setdefault(name, version)
+                  if previous != version:
+                      raise ValueError(f"{name} resolved to {previous} and {version}")
+          assert inventory["pillow"] == "13.1.0"
+          assert inventory["matplotlib"] == "3.11.2"
+          for name, version in sorted(inventory.items()):
+              print(f"{name}=={version}")
+          PYTHON
+          uvx --from 'pip-audit==2.10.0' pip-audit --no-deps --disable-pip --format json             --requirement "$RUNNER_TEMP/renderer-requirements.txt" --output "$RUNNER_TEMP/renderer-audit.json"
+          .venv/bin/python - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          expected = dict(line.split("==") for line in (root / "renderer-requirements.txt").read_text().splitlines())
+          audit = json.loads((root / "renderer-audit.json").read_text())["dependencies"]
+          assert all(not package.get("skip_reason") and package.get("vulns") == [] for package in audit)
+          observed = {package["name"]: package["version"] for package in audit}
+          assert observed == expected, "The complete installed third-party inventory must be audited"
+          print(f"Audit passed for {len(observed)} installed third-party packages")
+          PYTHON
+      - name: Render and validate eight distinct PNGs from synthetic histories
+        env:
+          MPLCONFIGDIR: ${{ runner.temp }}/mplconfig
+        run: |
+          set -euo pipefail
+          .venv/bin/python -c "import matplotlib, PIL, numpy; print(f'matplotlib={matplotlib.__version__} pillow={PIL.__version__} numpy={numpy.__version__}'); assert matplotlib.__version__ == '3.11.2' and PIL.__version__ == '13.1.0'"
+          uv run --no-sync pytest -q -rs tests/test_economics_charts.py
+          git diff --exit-code -- pyproject.toml uv.lock citrate_sdk
